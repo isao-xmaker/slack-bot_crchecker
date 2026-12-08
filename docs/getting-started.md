@@ -129,6 +129,15 @@ cp .env.example .env
 
 `.env` を開き、STEP 2〜3 で控えた値を入れます。
 
+> **`.env` が見つからない・開けないとき**: 名前が `.`（ドット）で始まるファイルは「隠しファイル」なので、Finder やエクスプローラーには表示されません。上のコマンドを実行したのと同じフォルダで、次のどれかを実行して開いてください。
+>
+> - Mac（テキストエディット）: `open -e .env`
+> - Windows（メモ帳）: `notepad .env`
+> - VS Code: `code .env`（または VS Code でフォルダを開くと左側の一覧に表示されます）
+>
+> Finder で表示したい場合は `Command + Shift + .`（ピリオド）、エクスプローラーでは「表示」→「隠しファイル」にチェックを入れます。
+> `ls -a`（Windows は `dir /a`）で `.env` が一覧に出なければ、`cp` を実行したフォルダが違います。`.env.example` があるフォルダ（`slack-bot_crchecker`）に移動してからやり直してください。
+
 | 変数 | 値 |
 |---|---|
 | `SLACK_BOT_TOKEN` / `SLACK_SIGNING_SECRET` / `SLACK_APP_TOKEN` | STEP 3 |
