@@ -88,6 +88,8 @@ npm run dev
 
 ## 開発
 
+開発・保守は Claude Code で行います。開発ルールは [CLAUDE.md](CLAUDE.md)（Claude Code が自動で読み込みます）。
+
 ```bash
 npm test
 ```
