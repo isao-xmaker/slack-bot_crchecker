@@ -1,3 +1,4 @@
+import type { ImageMediaType } from './llm.js';
 import type {
   ClientRow,
   ClientRuleRow,
@@ -11,8 +12,19 @@ import type {
 export interface ImageInput {
   assetId: string;
   label: string; // 素材ラベル（例: 「画像1: banner_A.png」）
-  mimeType: string;
-  dataUrl: string; // data:image/png;base64,...
+  mimeType: ImageMediaType;
+  base64: string;
+}
+
+/** 審査に添付する法令・ガイドライン資料（ナレッジ 8.1。Files API に登録済みの現行資料のみ） */
+export interface LawDocument {
+  id: string;
+  fileId: string;
+  title: string;
+  issuer: string;
+  docType: string;
+  effectiveFrom: string | null;
+  sourceUrl: string | null;
 }
 
 /** 審査に渡すナレッジ（4階層を区別して保持） */
@@ -23,8 +35,8 @@ export interface KnowledgeContext {
   evidence: EvidenceRow[];
   clientRules: ClientRuleRow[];
   cases: CreativeCaseRow[];
-  /** OpenAI Vector Store（法令・ガイドライン）。空ならナレッジ検索なし */
-  vectorStoreIds: string[];
+  /** 法令・ガイドライン。空なら法令上の根拠は一般知識として扱う */
+  lawDocuments: LawDocument[];
 }
 
 export interface ReviewInput {

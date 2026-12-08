@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-// OpenAI Structured Outputs (strict) の制約に合わせ、すべてのキーを必須にし、
-// 任意項目は nullable で表現する。
+// Claude の構造化出力（output_config.format）で使うスキーマ。
+// 出力の形を一定にするため、すべてのキーを必須にし、任意項目は optional ではなく nullable で表現する。
 
 export const RiskSchema = z.enum(['high', 'caution', 'low', 'pending']);
 export type Risk = z.infer<typeof RiskSchema>;
@@ -21,7 +21,7 @@ export const BasisSchema = z.object({
   citation: z.string().nullable().describe('条項・該当箇所・ページなど。不明なら null'),
   layer: z
     .enum(['law_guideline', 'product_info', 'client_rule', 'case', 'general_knowledge'])
-    .describe('law_guideline=検索で取得した法令/ガイドライン, product_info=商品情報/エビデンス, client_rule=クライアント独自ルール, case=過去事例, general_knowledge=登録資料で裏付けていない一般知識'),
+    .describe('law_guideline=添付された法令/ガイドライン資料, product_info=商品情報/エビデンス, client_rule=クライアント独自ルール, case=過去事例, general_knowledge=登録資料で裏付けていない一般知識'),
 });
 
 export const FindingSchema = z.object({

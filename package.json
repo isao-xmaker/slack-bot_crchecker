@@ -17,11 +17,11 @@
     "knowledge:sync": "tsx --env-file=.env scripts/sync-knowledge.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@slack/bolt": "^5.2.0",
     "@slack/types": "^3.3.1",
     "@slack/web-api": "^8.6.0",
     "@supabase/supabase-js": "^2.120.0",
-    "openai": "^7.71.0",
     "p-limit": "^7.3.3",
     "pino": "^10.4.0",
     "zod": "^4.6.7"

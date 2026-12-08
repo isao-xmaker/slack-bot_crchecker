@@ -37,7 +37,7 @@ const out = (over: Partial<EngineOutput['result']> = {}): EngineOutput => ({
   checkerOutputs: {},
   previousRefMap: {},
   knowledgeRefs: [],
-  usage: { input: 0, output: 0, total: 0 },
+  usage: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 },
   model: 'model-x',
   promptVersion: 'v1',
   durationMs: 12_000,

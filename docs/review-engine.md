@@ -13,13 +13,15 @@
 
 ### ② チェッカー
 
-| チェッカー | 担当 | 画像 | File Search |
+| チェッカー | 担当 | 画像 | 法令資料の添付 |
 |---|---|---|---|
 | 法令 | 商材区分に応じた法令・告示・通知・ガイドラインとの関係 | — | ✅ |
 | 表現 | コピー・見出し・注釈・CTA・価格表記の文言、クライアントルール適合（キーワード事前検出のヒント付き） | — | — |
 | ビジュアル | 構図・人物・ビフォーアフター・図表・注釈の視認性 | ✅ | — |
 | 文脈 | 組み合わせで生じる消費者印象・誤認可能性、打消し表示の機能 | ✅ | — |
 | エビデンス | 主張と登録資料の対応、適用範囲の一致、根拠不足 | — | ✅ |
+
+5チェッカーは同じ system（共通原則＋確認観点 `REVIEW_SYSTEM`）を使い、担当観点はユーザーメッセージの先頭で渡します（system をそろえてプロンプトキャッシュを共有するため）。
 
 一部のチェッカーが失敗しても統合まで進み、確認できていない観点があることを総評に明記させます。全滅した場合はエラー。
 
@@ -60,18 +62,37 @@ AI の判断だけに任せず、運用上必ず守るルールをコードで�
 
 プロンプトを変えたら `PROMPT_VERSION` を更新してください。結果に記録され、精度評価で版ごとに比較できます。
 
-## OpenAI API の使い方
+## Claude API の使い方（`llm.ts`）
 
-- `client.responses.parse()` + `zodTextFormat()`（Structured Outputs, strict）
-- `store: false`（未公開クリエイティブを OpenAI 側に保存させない）
-- 画像は `input_image`（base64 data URL, `detail: 'high'`）。小さな注釈を読むため
-- File Search は `filters: { status: 'active' }` で現行資料のみ。検索結果は `include: ['file_search_call.results']` で取得し `review_results.knowledge_refs` に保存
-- `reasoning.effort` は `OPENAI_REASONING_EFFORT` で指定（対応モデルのみ）。書き起こしは `low`
-- タイムアウト 240 秒、SDK の自動リトライ 2 回
+- モデルは `CLAUDE_MODEL`（既定は Opus。値は `.env.example`）。画像の読み取りと文脈判断の精度を優先して Opus を選んでいます
+- `client.beta.messages.stream()` + `finalMessage()`。思考（adaptive thinking）が常に有効で出力が長くなり得るため、ストリーミングで受けて HTTP タイムアウトを避ける（`max_tokens` 64,000）
+- 構造化出力: `betaZodOutputFormat(schema)` の JSON Schema を `output_config.format` で送る。応答は `stop_reason` を確かめてから Zod で解析・検証する（SDK の自動解析は拒否・途中終了でも先に JSON 解析が走り原因が埋もれるため使わない）。スキーマに合わない応答は例外
+- 思考の深さ: `output_config.effort` を `CLAUDE_EFFORT`（既定 `high`）で指定。書き起こしは `medium`
+- 拒否時のフォールバック: `fallbacks: 'default'`（beta `server-side-fallback-2026-07-01`）。安全分類器が誤って拒否した場合、サーバー側で推奨モデルに切り替えて同じ依頼を再実行する。別モデルが応答した場合は `review_results.model` に「（フォールバック: …）」と併記。全モデルが拒否した場合（`stop_reason: refusal`）はエラーにして Slack に失敗を通知
+- `stop_reason: max_tokens`（途中で打ち切り）もエラー扱い。部分的な結果は使わない
+- 画像は `image` ブロック（base64）。Claude API の上限は 1枚 base64 で 10MB のため、`MAX_FILE_SIZE_MB` は 7.5 以下、1リクエスト 20 枚以下（超えると解像度上限が厳しくなる）に制限
+- 法令・ガイドラインは Files API の `file_id` を `document` ブロックで添付（法令・エビデンスチェッカーのみ）。`context` に発行元・種別・施行日・「現行」を入れる。添付した資料は `review_results.knowledge_refs` に記録
+- SDK の自動リトライ 3 回（429・5xx・接続エラー）
 
-モデルは `OPENAI_REVIEW_MODEL` で指定します（画像入力対応モデルが必要）。`.env.example` の既定値は 2026年12月時点の料金ページで確認したものです。導入時に最新の仕様・料金・データ取り扱い条件を確認してください。
+### プロンプトキャッシュ
+
+キャッシュは「同じ並びの先頭部分」にしか効かないため、並び順を固定しています。
+
+| 位置 | 内容 | キャッシュ |
+|---|---|---|
+| system | 共通指示（チェッカーは5つとも同一） | ✅（breakpoint 1） |
+| user 先頭 | 法令・ガイドライン資料（法令・エビデンスチェッカー） | ✅（最後の資料に breakpoint 2） |
+| user 後半 | 画像 → 担当観点 → 依頼ごとの情報 | — |
+
+資料は審査をまたいで共通なので、5分以内に次の審査があれば資料部分は割引価格で読まれます。`review_results.token_usage` の `cacheRead` / `cacheWrite` で効き具合を確認できます。依頼ごとに変わる情報（依頼ID・日時など）を system や資料より前に入れないでください。キャッシュが効かなくなります。
+
+### データの扱い
+
+- 審査素材（画像・コピー）は各リクエストに直接含めて送り、Files API には保存しません
+- Files API に置くのは公開資料（法令・ガイドライン）だけです
+- 導入前に Anthropic の商用利用規約・データ保持期間を確認してください（`docs/security-operations.md`）
 
 ## 1依頼あたりのコストの目安
 
-呼び出し 7 回。入力の大半は「共通コンテキスト（依頼情報・書き起こし・ナレッジ）×5」と画像×3（書き起こし・ビジュアル・文脈）です。
+呼び出し 7 回。入力の大半は「共通コンテキスト（依頼情報・書き起こし・ナレッジ）×5」、画像×3（書き起こし・ビジュアル・文脈）、法令資料×2（法令・エビデンス）です。法令資料は PDF のページ数に比例して増えるため、`MAX_LAW_DOCUMENTS` と登録する資料の範囲（商材区分の指定）で抑えてください。
 `review_results.token_usage` に実績が残るので、初期評価（100〜200件）で単価を把握してから運用設計してください。

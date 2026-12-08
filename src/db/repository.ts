@@ -6,6 +6,7 @@ import type {
   ClientRuleRow,
   CreativeCaseRow,
   EvidenceRow,
+  KnowledgeDocumentRow,
   FeedbackVerdict,
   ProductCategoryRow,
   ProductRow,
@@ -111,6 +112,8 @@ export interface Store {
   listEvidence(productId: string): Promise<EvidenceRow[]>;
   listClientRules(clientId: string, productId: string | null, media: string | null): Promise<ClientRuleRow[]>;
   listCreativeCases(params: { categoryCode: string | null; clientId: string | null; limit: number }): Promise<CreativeCaseRow[]>;
+  /** 審査に添付する法令・ガイドライン（現行かつ Files API に登録済み。区分の指定がない資料は全区分に適用） */
+  listLawDocuments(categoryCode: string | null, limit: number): Promise<KnowledgeDocumentRow[]>;
 
   createRequest(req: NewReviewRequest): Promise<ReviewRequestRow>;
   updateRequest(id: string, patch: Partial<ReviewRequestRow> & Record<string, unknown>): Promise<void>;
@@ -243,6 +246,20 @@ export class SupabaseStore implements Store {
       ? q.or(`client_id.eq.${assertUuid(params.clientId)},client_id.is.null`)
       : q.is('client_id', null);
     return unwrap(await q.returns<CreativeCaseRow[]>(), 'listCreativeCases');
+  }
+
+  async listLawDocuments(categoryCode: string | null, limit: number) {
+    const rows = unwrap(
+      await this.db
+        .from('knowledge_documents')
+        .select('id, doc_key, doc_type, title, issuer, source_url, effective_from, effective_to, status, applies_to_categories, anthropic_file_id')
+        .eq('status', 'active')
+        .not('anthropic_file_id', 'is', null)
+        .order('effective_from', { ascending: false, nullsFirst: false })
+        .returns<KnowledgeDocumentRow[]>(),
+      'listLawDocuments',
+    );
+    return filterLawDocuments(rows, categoryCode, limit);
   }
 
   async createRequest(req: NewReviewRequest) {
@@ -429,4 +446,20 @@ export class SupabaseStore implements Store {
     // 監査ログの失敗で本処理は止めない（ただし必ずログに残す）
     if (error) console.error(`[audit] failed to write audit log: ${error.message}`, { action, targetType, targetId });
   }
+}
+
+/** 現行・登録済みで、商材区分に適用される資料を返す（区分不明のときは全資料を候補にする） */
+export function filterLawDocuments(rows: KnowledgeDocumentRow[], categoryCode: string | null, limit: number): KnowledgeDocumentRow[] {
+  const today = new Date().toISOString().slice(0, 10);
+  return rows
+    .filter((r) => r.status === 'active' && !!r.anthropic_file_id)
+    .filter((r) => !r.effective_to || r.effective_to >= today)
+    .filter(
+      (r) =>
+        r.applies_to_categories.length === 0 ||
+        !categoryCode ||
+        categoryCode === 'unknown' ||
+        r.applies_to_categories.includes(categoryCode),
+    )
+    .slice(0, limit);
 }

@@ -63,7 +63,15 @@ export const checkerOutput: CheckerOutput = { observations: '所見', findings: 
 /** スキーマ名ごとに応答を返すモック LLM。呼び出し内容を記録する */
 export class MockLlm implements LlmClient {
   calls: LlmCall<z.ZodType>[] = [];
-  constructor(private readonly responses: Record<string, unknown | ((call: LlmCall<z.ZodType>) => unknown)>) {}
+  constructor(
+    private readonly responses: Record<string, unknown | ((call: LlmCall<z.ZodType>) => unknown)>,
+    /** 呼び出し名ごとに応答モデルを差し替える（フォールバックの再現用） */
+    private readonly models: Record<string, string> = {},
+  ) {}
+
+  private servedModel(name: string): string {
+    return this.models[name] ?? 'model-x';
+  }
 
   async structured<S extends z.ZodType>(call: LlmCall<S>): Promise<LlmResult<z.infer<S>>> {
     this.calls.push(call as unknown as LlmCall<z.ZodType>);
@@ -73,10 +81,14 @@ export class MockLlm implements LlmClient {
     if (value instanceof Error) throw value;
     // スキーマに合致するかも検証する（モックの取り違え防止）
     const parsed = call.schema.parse(value) as z.infer<S>;
-    return { parsed, usage: { input: 10, output: 5, total: 15 }, retrieved: call.fileSearch ? [{ fileId: 'file_1', filename: 'guideline.pdf', score: 0.9 }] : [] };
+    return { parsed, usage: { input: 10, output: 5, total: 15, cacheRead: 0, cacheWrite: 0 }, model: this.servedModel(call.schemaName) };
   }
 }
 
 export function hasImage(content: ContentPart[]): boolean {
-  return content.some((c) => c.type === 'input_image');
+  return content.some((c) => c.type === 'image');
+}
+
+export function documentIds(content: ContentPart[]): string[] {
+  return content.flatMap((c) => (c.type === 'document' ? [c.fileId] : []));
 }

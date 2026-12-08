@@ -1,8 +1,8 @@
 import type { ReviewFindingRow } from '../db/types.js';
 import { previousRefs, renderCopy, renderKnowledge, renderMaterial, renderPrecheckHints, renderPreviousFindings, renderRequestInfo } from './context.js';
 import { applyGuardrails } from './guardrails.js';
-import type { ContentPart, LlmClient, RetrievedChunk, Usage } from './llm.js';
-import { CHECKERS, MATERIAL_INSTRUCTIONS, type CheckerName } from './prompts/checkers.js';
+import { emptyUsage, type ContentPart, type Effort, type LlmClient, type LlmResult, type Usage } from './llm.js';
+import { CHECKERS, MATERIAL_INSTRUCTIONS, REVIEW_SYSTEM, type CheckerName } from './prompts/checkers.js';
 import { PROMPT_VERSION } from './prompts/common.js';
 import { INTEGRATOR_INSTRUCTIONS } from './prompts/integrator.js';
 import { precheckClientRules } from './precheck.js';
@@ -14,11 +14,19 @@ import {
   type IntegratedResult,
   type Material,
 } from './schema.js';
-import type { ReviewInput } from './types.js';
+import type { LawDocument, ReviewInput } from './types.js';
 
 export interface EngineOptions {
   reviewModel: string;
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | undefined;
+  /** チェッカー・統合の effort。書き起こしは medium 固定 */
+  effort?: Effort | undefined;
+}
+
+/** 審査で参照した登録資料（review_results.knowledge_refs に記録） */
+export interface KnowledgeRef {
+  documentId: string;
+  fileId: string;
+  title: string;
 }
 
 export interface EngineOutput {
@@ -27,8 +35,9 @@ export interface EngineOutput {
   checkerOutputs: Partial<Record<CheckerName, CheckerOutput | { error: string }>>;
   /** 前回指摘の参照ID（P1..）→ DB の finding id */
   previousRefMap: Record<string, string>;
-  knowledgeRefs: RetrievedChunk[];
+  knowledgeRefs: KnowledgeRef[];
   usage: Usage;
+  /** 審査に使ったモデル。拒否時のフォールバックで別モデルが応答した場合はそれも併記する */
   model: string;
   promptVersion: string;
   durationMs: number;
@@ -44,33 +53,35 @@ export class ReviewEngine {
 
   async run(input: ReviewInput, onProgress: ProgressFn = () => {}): Promise<EngineOutput> {
     const started = Date.now();
-    const usage: Usage = { input: 0, output: 0, total: 0 };
-    const addUsage = (u: Usage) => {
-      usage.input += u.input;
-      usage.output += u.output;
-      usage.total += u.total;
+    const usage = emptyUsage();
+    const servedModels = new Set<string>();
+    const record = <T>(res: LlmResult<T>): T => {
+      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] += res.usage[k];
+      servedModels.add(res.model);
+      return res.parsed;
     };
-    const knowledgeRefs: RetrievedChunk[] = [];
+    let usedLawDocuments = false;
 
     const imageParts: ContentPart[] = input.images.flatMap((img) => [
-      { type: 'input_text', text: `【${img.label}】` } as const,
-      { type: 'input_image', image_url: img.dataUrl, detail: 'high' } as const,
+      { type: 'text', text: `【${img.label}】` } as const,
+      { type: 'image', mediaType: img.mimeType, base64: img.base64 } as const,
     ]);
+    const lawDocumentParts: ContentPart[] = input.knowledge.lawDocuments.map(toDocumentPart);
 
     // ① 素材の書き起こし（画像がある場合のみ）
     let material: Material | null = null;
     if (input.images.length > 0) {
       await onProgress('素材を読み取っています');
-      const res = await this.llm.structured({
-        model: this.opts.reviewModel,
-        instructions: MATERIAL_INSTRUCTIONS,
-        content: [...imageParts, { type: 'input_text', text: renderCopy(input) }],
-        schema: MaterialSchema,
-        schemaName: 'material_transcription',
-        reasoningEffort: 'low',
-      });
-      material = res.parsed;
-      addUsage(res.usage);
+      material = record(
+        await this.llm.structured({
+          model: this.opts.reviewModel,
+          system: MATERIAL_INSTRUCTIONS,
+          content: [...imageParts, { type: 'text', text: renderCopy(input) }],
+          schema: MaterialSchema,
+          schemaName: 'material_transcription',
+          effort: 'medium',
+        }),
+      );
     }
 
     // 共通コンテキスト
@@ -91,22 +102,24 @@ export class ReviewEngine {
     const settled = await Promise.allSettled(
       CHECKERS.map(async (spec) => {
         const extra = spec.name === 'expression' ? renderPrecheckHints(hints) : '';
+        // 並びは「資料（キャッシュ対象・審査間で共通）→ 画像 → 審査ごとのテキスト」
         const content: ContentPart[] = [
+          ...(spec.useLawDocuments ? lawDocumentParts : []),
           ...(spec.needsImages ? imageParts : []),
-          { type: 'input_text', text: [sharedText, extra].filter(Boolean).join('\n\n') },
+          { type: 'text', text: [`# 担当観点\n${spec.focus}`, sharedText, extra].filter(Boolean).join('\n\n') },
         ];
-        const res = await this.llm.structured({
-          model: this.opts.reviewModel,
-          instructions: spec.instructions,
-          content,
-          schema: CheckerOutputSchema,
-          schemaName: `${spec.name}_checker`,
-          fileSearch: spec.useFileSearch ? { vectorStoreIds: input.knowledge.vectorStoreIds } : undefined,
-          reasoningEffort: this.opts.reasoningEffort,
-        });
-        addUsage(res.usage);
-        knowledgeRefs.push(...res.retrieved);
-        return { name: spec.name, output: res.parsed };
+        const output = record(
+          await this.llm.structured({
+            model: this.opts.reviewModel,
+            system: REVIEW_SYSTEM,
+            content,
+            schema: CheckerOutputSchema,
+            schemaName: `${spec.name}_checker`,
+            effort: this.opts.effort,
+          }),
+        );
+        if (spec.useLawDocuments && lawDocumentParts.length > 0) usedLawDocuments = true;
+        return { name: spec.name, output };
       }),
     );
     settled.forEach((s, i) => {
@@ -128,10 +141,10 @@ export class ReviewEngine {
 
     const integrated = await this.llm.structured({
       model: this.opts.reviewModel,
-      instructions: INTEGRATOR_INSTRUCTIONS,
+      system: INTEGRATOR_INSTRUCTIONS,
       content: [
         {
-          type: 'input_text',
+          type: 'text',
           text: [
             sharedText,
             renderPreviousFindings(refs),
@@ -144,13 +157,13 @@ export class ReviewEngine {
       ],
       schema: IntegratedResultSchema,
       schemaName: 'integrated_review',
-      reasoningEffort: this.opts.reasoningEffort,
+      effort: this.opts.effort,
     });
-    addUsage(integrated.usage);
+    const integratedResult = record(integrated);
 
     // ④ ガードレール
     const categoryKnown = !!input.knowledge.category && input.knowledge.category.code !== 'unknown';
-    const result = applyGuardrails(sanitizePreviousRefs(integrated.parsed, refs), { categoryKnown });
+    const result = applyGuardrails(sanitizePreviousRefs(integratedResult, refs), { categoryKnown });
 
     const previousRefMap: Record<string, string> = {};
     for (const [ref, f] of refs) previousRefMap[ref] = f.id;
@@ -160,9 +173,9 @@ export class ReviewEngine {
       material,
       checkerOutputs,
       previousRefMap,
-      knowledgeRefs: dedupeRefs(knowledgeRefs),
+      knowledgeRefs: usedLawDocuments ? input.knowledge.lawDocuments.map((d) => ({ documentId: d.id, fileId: d.fileId, title: d.title })) : [],
       usage,
-      model: this.opts.reviewModel,
+      model: describeModels(this.opts.reviewModel, servedModels),
       promptVersion: PROMPT_VERSION,
       durationMs: Date.now() - started,
     };
@@ -180,12 +193,14 @@ function sanitizePreviousRefs(result: IntegratedResult, refs: Map<string, Review
   };
 }
 
-function dedupeRefs(refs: RetrievedChunk[]): RetrievedChunk[] {
-  const seen = new Map<string, RetrievedChunk>();
-  for (const r of refs) {
-    const key = r.fileId ?? r.filename ?? '';
-    const prev = seen.get(key);
-    if (!prev || (r.score ?? 0) > (prev.score ?? 0)) seen.set(key, r);
-  }
-  return [...seen.values()];
+function toDocumentPart(d: LawDocument): ContentPart {
+  const meta = [`発行: ${d.issuer}`, `種別: ${d.docType}`, d.effectiveFrom ? `施行・適用: ${d.effectiveFrom}` : null, '状態: 現行']
+    .filter(Boolean)
+    .join(' / ');
+  return { type: 'document', fileId: d.fileId, title: d.title, context: meta };
+}
+
+function describeModels(requested: string, served: Set<string>): string {
+  const others = [...served].filter((m) => !m.startsWith(requested));
+  return others.length > 0 ? `${requested}（フォールバック: ${others.join(', ')}）` : requested;
 }

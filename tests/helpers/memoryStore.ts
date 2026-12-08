@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { FeedbackRow, NewAsset, NewCreativeCase, NewFinding, NewResult, NewReviewRequest, Store } from '../../src/db/repository.js';
+import { filterLawDocuments, type FeedbackRow, type NewAsset, type NewCreativeCase, type NewFinding, type NewResult, type NewReviewRequest, type Store } from '../../src/db/repository.js';
 import type {
   ChannelBindingRow,
   ClientRow,
   ClientRuleRow,
   CreativeCaseRow,
   EvidenceRow,
+  KnowledgeDocumentRow,
   ProductCategoryRow,
   ProductRow,
   RequestStatus,
@@ -26,6 +27,7 @@ export class MemoryStore implements Store {
   clients: ClientRow[] = [];
   products: ProductRow[] = [];
   evidence: EvidenceRow[] = [];
+  lawDocuments: KnowledgeDocumentRow[] = [];
   rules: ClientRuleRow[] = [];
   cases: (CreativeCaseRow & Partial<NewCreativeCase>)[] = [];
   requests = new Map<string, ReviewRequestRow>();
@@ -76,6 +78,9 @@ export class MemoryStore implements Store {
       .filter((c) => !params.categoryCode || c.category_code === params.categoryCode)
       .filter((c) => (c.client_id ?? null) === null || c.client_id === params.clientId)
       .slice(0, params.limit);
+  }
+  async listLawDocuments(categoryCode: string | null, limit: number) {
+    return filterLawDocuments(this.lawDocuments, categoryCode, limit);
   }
   async createRequest(req: NewReviewRequest) {
     const row: ReviewRequestRow = {

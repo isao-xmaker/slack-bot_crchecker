@@ -1,19 +1,20 @@
 /**
- * 法令・行政ガイドライン（ナレッジ 8.1）を OpenAI Vector Store と Supabase に同期する。
+ * 法令・行政ガイドライン（ナレッジ 8.1）を Claude の Files API と Supabase に同期する。
  *
  *   npm run knowledge:sync               # 差分を反映
  *   npm run knowledge:sync -- --dry-run  # 何をするかだけ表示
  *
  * 入力: knowledge/documents.json（knowledge/documents.example.json を参照）
- *  - status=active の資料だけを Vector Store に置き、属性 status=active を付ける
- *    （審査時の file_search は status=active で絞り込むため、旧版は検索に出ない）
- *  - status が superseded / repealed に変わった資料は Vector Store から外す
- *  - 内容（checksum）が変わった資料は再アップロードする
+ *  - status=active の資料だけを Files API に置き、file_id を knowledge_documents.anthropic_file_id に記録する
+ *    （審査時は anthropic_file_id を持つ現行資料だけを文書として添付するため、旧版は審査に出ない）
+ *  - status が superseded / repealed に変わった資料は、DB を更新してから Files API から削除する
+ *  - 内容（checksum）が変わった資料は、新しい版を登録して DB を切り替えてから旧版を削除する
+ *  - 対応形式: PDF（.pdf）、テキスト（.txt / .md）
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
-import OpenAI, { toFile } from 'openai';
+import { basename, extname, resolve } from 'node:path';
+import Anthropic, { toFile } from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
 
@@ -36,6 +37,8 @@ const DocSchema = z.object({
 const dryRun = process.argv.includes('--dry-run');
 const root = resolve(process.cwd(), 'knowledge');
 
+const MIME_BY_EXT: Record<string, string> = { '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/plain' };
+
 function need(name: string): string {
   const v = process.env[name];
   if (!v) throw new Error(`${name} が未設定です`);
@@ -44,57 +47,40 @@ function need(name: string): string {
 
 async function main() {
   const docs = z.array(DocSchema).parse(JSON.parse(readFileSync(resolve(root, 'documents.json'), 'utf8')));
-  const vectorStoreId = need('OPENAI_VECTOR_STORE_IDS').split(',')[0]!.trim();
-  const openai = new OpenAI({ apiKey: need('OPENAI_API_KEY') });
+  // ANTHROPIC_API_KEY が未設定なら `ant auth login` のプロファイルを使う
+  const anthropic = new Anthropic();
   const db = createClient(need('SUPABASE_URL'), need('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 
   for (const doc of docs) {
     const filePath = resolve(root, doc.path);
+    const mimeType = MIME_BY_EXT[extname(filePath).toLowerCase()];
+    if (!mimeType) throw new Error(`${doc.key}: 未対応の形式です（${doc.path}）。PDF / .txt / .md に変換してください`);
     const bytes = readFileSync(filePath);
     const checksum = createHash('sha256').update(bytes).digest('hex');
 
     const { data: existing, error } = await db
       .from('knowledge_documents')
-      .select('id, status, checksum, openai_file_id, vector_store_id')
+      .select('id, status, checksum, anthropic_file_id')
       .eq('doc_key', doc.key)
       .maybeSingle();
     if (error) throw error;
 
-    const shouldBeIndexed = doc.status === 'active';
-    const isIndexed = !!existing?.openai_file_id && existing.vector_store_id === vectorStoreId;
+    const shouldBeRegistered = doc.status === 'active';
+    const oldFileId: string | null = existing?.anthropic_file_id ?? null;
     const contentChanged = existing?.checksum !== checksum;
 
-    let openaiFileId: string | null = existing?.openai_file_id ?? null;
+    let fileId: string | null = oldFileId;
     const actions: string[] = [];
 
-    // 外す：非現行になった or 内容が変わった
-    if (isIndexed && (!shouldBeIndexed || contentChanged)) {
-      actions.push('remove-from-vector-store');
-      if (!dryRun) {
-        await openai.vectorStores.files.delete(existing!.openai_file_id!, { vector_store_id: vectorStoreId }).catch(() => undefined);
-      }
-      openaiFileId = null;
-    }
-
-    // 載せる：現行 かつ（未登録 or 内容変更）
-    if (shouldBeIndexed && (!isIndexed || contentChanged)) {
+    // 登録する：現行 かつ（未登録 or 内容変更）
+    if (shouldBeRegistered && (!oldFileId || contentChanged)) {
       actions.push('upload');
-      if (!dryRun) {
-        const file = await openai.files.create({ file: await toFile(bytes, basename(filePath)), purpose: 'assistants' });
-        await openai.vectorStores.files.createAndPoll(vectorStoreId, {
-          file_id: file.id,
-          attributes: {
-            status: 'active',
-            doc_type: doc.doc_type,
-            issuer: doc.issuer.slice(0, 512),
-            title: doc.title.slice(0, 512),
-            categories: doc.applies_to_categories.join(',').slice(0, 512),
-            effective_from: doc.effective_from ?? '',
-          },
-        });
-        openaiFileId = file.id;
-      }
+      fileId = dryRun ? 'dry-run' : (await anthropic.files.upload({ file: await toFile(bytes, basename(filePath), { type: mimeType }) })).id;
     }
+    // 外す：非現行になった
+    if (!shouldBeRegistered) fileId = null;
+    const fileToDelete = oldFileId && oldFileId !== fileId ? oldFileId : null;
+    if (fileToDelete) actions.push('delete-old-file');
 
     const row = {
       doc_type: doc.doc_type,
@@ -108,8 +94,7 @@ async function main() {
       status: doc.status,
       applies_to_categories: doc.applies_to_categories,
       checksum,
-      openai_file_id: openaiFileId,
-      vector_store_id: openaiFileId ? vectorStoreId : null,
+      anthropic_file_id: fileId,
       doc_key: doc.key,
       notes: doc.notes ?? null,
     };
@@ -118,6 +103,12 @@ async function main() {
         ? await db.from('knowledge_documents').update(row).eq('id', existing.id)
         : await db.from('knowledge_documents').insert(row);
       if (res.error) throw res.error;
+      // DB が新しい版（または未登録）を指してから旧ファイルを消す。審査中の参照切れを避けるため
+      if (fileToDelete) {
+        await anthropic.files.delete(fileToDelete).catch((e: unknown) => {
+          console.warn(`${doc.key}: 旧ファイル ${fileToDelete} の削除に失敗しました（手動で削除してください）`, e);
+        });
+      }
       await db.from('audit_logs').insert({
         actor: 'script:sync-knowledge',
         action: 'knowledge.synced',

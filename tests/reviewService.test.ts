@@ -26,7 +26,7 @@ function setup(integratedResponse: unknown = integrated()) {
     storage: { put: async () => {}, get: async () => PNG, remove: async () => {} },
     engine: new ReviewEngine(llm, { reviewModel: 'model-x' }),
     notifier,
-    vectorStoreIds: [],
+    maxLawDocuments: 20,
     logger: silentLogger,
   });
   return { store, poster, llm, service };
@@ -101,5 +101,16 @@ describe('ReviewService.loadKnowledge', () => {
     );
     const k = await service.loadKnowledge({ client_id: 'client-A', product_id: null, category_code: 'cosmetics', media: null });
     expect(k.cases.map((c) => c.id).sort()).toEqual(['own', 'shared']);
+  });
+  it('法令資料は現行・登録済みで商材区分に該当するものを、Files API の file_id 付きで渡す', async () => {
+    const { store, service } = setup();
+    const d = { doc_key: null, doc_type: 'guideline', issuer: '厚生労働省', source_url: null, effective_from: null, effective_to: null, status: 'active' as const };
+    store.lawDocuments.push(
+      { ...d, id: 'k1', title: '医薬品等適正広告基準', applies_to_categories: [], anthropic_file_id: 'file_1' },
+      { ...d, id: 'k2', title: '食品の通知', applies_to_categories: ['health_food'], anthropic_file_id: 'file_2' },
+      { ...d, id: 'k3', title: '旧版', applies_to_categories: [], anthropic_file_id: 'file_3', status: 'superseded' },
+    );
+    const k = await service.loadKnowledge({ client_id: null, product_id: null, category_code: 'cosmetics', media: null });
+    expect(k.lawDocuments.map((x) => [x.id, x.fileId])).toEqual([['k1', 'file_1']]);
   });
 });

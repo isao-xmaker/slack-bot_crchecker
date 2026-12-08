@@ -7,7 +7,7 @@ import { startMaintenance } from './jobs/maintenance.js';
 import { ReviewQueue } from './jobs/queue.js';
 import { ReviewService } from './jobs/reviewService.js';
 import { ReviewEngine } from './review/engine.js';
-import { OpenAiLlmClient } from './review/llm.js';
+import { ClaudeLlmClient } from './review/llm.js';
 import { createSlackApp } from './slack/app.js';
 import { IntakeService } from './slack/intake.js';
 import { registerActions } from './slack/listeners/actions.js';
@@ -34,16 +34,16 @@ async function main() {
   }
   const poster = new WebClientPoster(app.client);
 
-  const engine = new ReviewEngine(new OpenAiLlmClient(env.OPENAI_API_KEY), {
-    reviewModel: env.OPENAI_REVIEW_MODEL,
-    reasoningEffort: env.OPENAI_REASONING_EFFORT,
+  const engine = new ReviewEngine(new ClaudeLlmClient(env.ANTHROPIC_API_KEY), {
+    reviewModel: env.CLAUDE_MODEL,
+    effort: env.CLAUDE_EFFORT,
   });
   const service = new ReviewService({
     store,
     storage,
     engine,
     notifier: new SlackNotifier(poster, logger),
-    vectorStoreIds: env.OPENAI_VECTOR_STORE_IDS,
+    maxLawDocuments: env.MAX_LAW_DOCUMENTS,
     logger,
   });
   const queue = new ReviewQueue(store, (id) => service.execute(id), env.REVIEW_CONCURRENCY, logger);
@@ -79,7 +79,7 @@ async function main() {
   });
 
   await app.start();
-  logger.info({ socketMode: env.SLACK_SOCKET_MODE, port: env.SLACK_SOCKET_MODE ? undefined : env.PORT }, '⚡️ creative compliance bot started');
+  logger.info({ model: env.CLAUDE_MODEL, effort: env.CLAUDE_EFFORT, socketMode: env.SLACK_SOCKET_MODE, port: env.SLACK_SOCKET_MODE ? undefined : env.PORT }, '⚡️ creative compliance bot started');
   if (!env.EXTERNAL_AI_SENDING_APPROVED) {
     logger.warn('EXTERNAL_AI_SENDING_APPROVED=false のため、審査依頼は受け付けるが AI 審査は実行しません');
   }

@@ -29,7 +29,3 @@ export class SupabaseAssetStorage implements AssetStorage {
     if (error) throw new Error(`[storage] remove failed: ${error.message}`);
   }
 }
-
-export function toDataUrl(bytes: Uint8Array, mime: string): string {
-  return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
-}

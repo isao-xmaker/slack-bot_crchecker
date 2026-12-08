@@ -25,7 +25,7 @@ function setup(opts: { approved?: boolean; channels?: string[] } = {}) {
     storage: { put: async () => {}, get: async () => new Uint8Array(), remove: async () => {} },
     engine: {} as never,
     notifier: {} as never,
-    vectorStoreIds: [],
+    maxLawDocuments: 20,
     logger: silentLogger,
   });
   const ingest = vi.fn(async (requestId: string, files: SlackFileMeta[]) => {

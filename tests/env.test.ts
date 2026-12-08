@@ -5,19 +5,28 @@ const base = {
   SLACK_BOT_TOKEN: 'xoxb-1',
   SLACK_SIGNING_SECRET: 's',
   SLACK_SOCKET_MODE: 'false',
-  OPENAI_API_KEY: 'sk',
-  OPENAI_REVIEW_MODEL: 'model-x',
   SUPABASE_URL: 'https://x.supabase.co',
   SUPABASE_SERVICE_ROLE_KEY: 'k',
 };
 
 describe('loadEnv', () => {
   it('既定値を補い、カンマ区切りを配列にする', () => {
-    const env = loadEnv({ ...base, OPENAI_VECTOR_STORE_IDS: 'vs_1, vs_2', SLACK_TRIGGER_KEYWORDS: '' });
-    expect(env.OPENAI_VECTOR_STORE_IDS).toEqual(['vs_1', 'vs_2']);
+    const env = loadEnv({ ...base, SLACK_REVIEW_CHANNEL_IDS: 'C1, C2', SLACK_TRIGGER_KEYWORDS: '' });
+    expect(env.SLACK_REVIEW_CHANNEL_IDS).toEqual(['C1', 'C2']);
     expect(env.SLACK_TRIGGER_KEYWORDS).toEqual(['薬事チェック']);
     expect(env.EXTERNAL_AI_SENDING_APPROVED).toBe(false);
-    expect(env.maxFileSizeBytes).toBe(20 * 1024 * 1024);
+    expect(env.maxFileSizeBytes).toBe(7 * 1024 * 1024);
+  });
+  it('Claude の既定モデルと effort high を補う。API キーは任意（未設定なら SDK の既定の認証を使う）', () => {
+    const env = loadEnv(base);
+    expect(env.CLAUDE_MODEL).toBe('claude-opus-5-5');
+    expect(env.CLAUDE_EFFORT).toBe('high');
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(() => loadEnv({ ...base, CLAUDE_EFFORT: 'none' })).toThrow('CLAUDE_EFFORT');
+  });
+  it('画像サイズと枚数は Claude API の上限を超えて設定できない', () => {
+    expect(() => loadEnv({ ...base, MAX_FILE_SIZE_MB: '20' })).toThrow('MAX_FILE_SIZE_MB');
+    expect(() => loadEnv({ ...base, MAX_FILES_PER_REQUEST: '21' })).toThrow('MAX_FILES_PER_REQUEST');
   });
   it('外部AI送信の承認は明示的に true のときだけ有効', () => {
     expect(loadEnv({ ...base, EXTERNAL_AI_SENDING_APPROVED: 'TRUE' }).EXTERNAL_AI_SENDING_APPROVED).toBe(true);

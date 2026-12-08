@@ -100,9 +100,12 @@ export function renderKnowledge(k: KnowledgeContext): string {
   parts.push(
     section(
       '[law_guideline] 法令・行政ガイドライン',
-      k.vectorStoreIds.length > 0
-        ? 'ファイル検索ツールで検索できる（現行として登録された資料のみ）。根拠として使う場合は検索結果の資料名・該当箇所を記載すること。'
-        : 'ナレッジ検索は未設定。法令上の根拠は一般知識（general_knowledge）として扱い、断定を避けること。',
+      k.lawDocuments.length > 0
+        ? [
+            '現行として登録された次の資料を、法令・エビデンスの確認時に文書として添付する。根拠として使う場合は資料名（title）と該当箇所を記載すること。',
+            ...k.lawDocuments.map((d, i) => `${i + 1}. ${d.title}（${d.issuer}${d.effectiveFrom ? `／施行・適用 ${d.effectiveFrom}` : ''}）`),
+          ].join('\n')
+        : '登録資料なし。法令上の根拠は一般知識（general_knowledge）として扱い、断定を避けること。',
     ),
   );
 

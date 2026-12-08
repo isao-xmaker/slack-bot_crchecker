@@ -25,9 +25,9 @@ flowchart LR
     ST[(Storage<br/>非公開バケット)]
   end
 
-  subgraph OpenAI
-    R[Responses API<br/>Structured Outputs]
-    VS[(Vector Store<br/>法令・ガイドライン)]
+  subgraph Anthropic
+    R[Claude API<br/>Messages・構造化出力]
+    VS[(Files API<br/>法令・ガイドライン)]
   end
 
   CH -- events --> B
@@ -51,7 +51,7 @@ sequenceDiagram
   participant B as Bot (Bolt)
   participant DB as Supabase
   participant Q as キュー
-  participant AI as OpenAI
+  participant AI as Claude API
 
   U->>S: 画像+「薬事チェックお願いします」
   S->>B: message イベント
@@ -69,11 +69,11 @@ sequenceDiagram
   Q->>DB: status=processing
   Q->>AI: ① 素材の書き起こし
   par ② 5観点を並列
-    Q->>AI: 法令（File Search）
+    Q->>AI: 法令（法令資料を添付）
     Q->>AI: 表現
     Q->>AI: ビジュアル（画像）
     Q->>AI: 文脈（画像）
-    Q->>AI: エビデンス（File Search）
+    Q->>AI: エビデンス（法令資料を添付）
   end
   Q->>AI: ③ 統合
   Q->>Q: ④ ガードレール（総合リスク・判定保留・根拠の確からしさ）
@@ -91,9 +91,11 @@ sequenceDiagram
 | 重複処理 | `slack_event_dedupe` に `msg:<channel>:<ts>` を一意登録 | Slack のリトライや複数インスタンスでも1回だけ受け付ける。加えて `review_requests(channel, message_ts)` に一意制約 |
 | 非同期 | Slack には即 ack、審査はプロセス内キュー（p-limit） | 3秒制限を守る。状態は DB に持ち、再起動時に `queued/processing` を再投入 |
 | 審査の分割 | 書き起こし → 5観点並列 → 統合 → 機械的ガードレール | 構想の役割分担どおり。並列で待ち時間を抑え、書き起こしを共有して読み違いを減らす |
-| 出力形式 | Structured Outputs（Zod → strict JSON Schema） | Slack 表示・DB 保存・精度評価に使える安定した構造 |
+| AI | Claude API（既定は Opus、effort `high`） | 画像内の小さな注釈の読み取りと、組み合わせで生じる印象の判断に強いモデルを優先。モデルと effort は環境変数で変更できる |
+| 出力形式 | 構造化出力（Zod → JSON Schema、`output_config.format`） | Slack 表示・DB 保存・精度評価に使える安定した構造 |
+| 法令ナレッジ | 検索ではなく、現行資料を Files API から文書として添付 | 資料全体を読ませて取りこぼしを減らす。資料部分はプロンプトキャッシュで審査間に共有 |
 | 判定の最終決定 | AI の総合判定を機械ルールで慎重側に補正 | 「high が1つでもあれば高リスク」「区分不明は判定保留」などを AI 任せにしない |
-| 機密 | `store: false`、送信承認フラグ、Storage 非公開、RLS で service_role 以外遮断 | 未公開クリエイティブ・クライアント情報の扱い |
+| 機密 | 送信承認フラグ、審査素材は Files API に保存しない、Storage 非公開、RLS で service_role 以外遮断 | 未公開クリエイティブ・クライアント情報の扱い |
 
 ## コンポーネント
 
@@ -112,4 +114,4 @@ sequenceDiagram
 ## スケールさせるとき
 
 - **複数インスタンス**: 受付の重複排除は DB で担保済み。キューはプロセス内なので、`review_requests` を `FOR UPDATE SKIP LOCKED` で取り出すワーカー、または外部キュー（Supabase Queues / pgmq、Cloud Tasks 等）に置き換える。
-- **コスト**: 1依頼あたり 7 回の API 呼び出し（書き起こし1・チェッカー5・統合1）。表現・エビデンスチェッカーを軽量モデルに寄せる、画像の `detail` を下げる等で調整できる（`src/review/prompts/checkers.ts` / `engine.ts`）。
+- **コスト**: 1依頼あたり 7 回の API 呼び出し（書き起こし1・チェッカー5・統合1）。`CLAUDE_EFFORT` を下げる、表現チェッカー等を Sonnet / Haiku に寄せる、`MAX_LAW_DOCUMENTS` や資料の範囲を絞る等で調整できる（`src/review/engine.ts` / `.env`）。プロンプトキャッシュの効き具合は `review_results.token_usage` の `cacheRead` で確認できる。

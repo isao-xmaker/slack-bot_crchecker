@@ -24,18 +24,22 @@ const EnvSchema = z.object({
   SLACK_REVIEW_CHANNEL_IDS: csv,
   SLACK_TRIGGER_KEYWORDS: csv,
 
-  OPENAI_API_KEY: z.string().min(1),
-  OPENAI_REVIEW_MODEL: z.string().min(1),
-  OPENAI_VECTOR_STORE_IDS: csv,
-  OPENAI_REASONING_EFFORT: z.enum(['none', 'low', 'medium', 'high']).optional(),
+  /** 未設定なら SDK の既定（`ant auth login` のプロファイル等）を使う。サーバー運用では設定する */
+  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  CLAUDE_MODEL: z.string().min(1).default('claude-opus-5-5'),
+  CLAUDE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
+  /** 1回の審査に添付する法令・ガイドライン資料の上限 */
+  MAX_LAW_DOCUMENTS: z.coerce.number().int().min(0).max(50).default(20),
 
   SUPABASE_URL: z.url(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   SUPABASE_STORAGE_BUCKET: z.string().min(1).default('review-assets'),
 
   REVIEW_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
-  MAX_FILE_SIZE_MB: z.coerce.number().positive().default(20),
-  MAX_FILES_PER_REQUEST: z.coerce.number().int().min(1).max(50).default(10),
+  // Claude API の画像上限は 1枚 base64 で 10MB（元データで約 7.5MB）
+  MAX_FILE_SIZE_MB: z.coerce.number().positive().max(7.5).default(7),
+  // 1リクエストの画像が 20 枚を超えると解像度の上限が厳しくなるため 20 枚まで
+  MAX_FILES_PER_REQUEST: z.coerce.number().int().min(1).max(20).default(10),
   ASSET_RETENTION_DAYS: z.coerce.number().int().min(1).default(180),
   EXTERNAL_AI_SENDING_APPROVED: bool,
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),

@@ -4,7 +4,7 @@
 
 | 階層 | 置き場所 | 更新方法 | 審査での扱い |
 |---|---|---|---|
-| 8.1 法令・行政ガイドライン | OpenAI Vector Store（本文）＋ `knowledge_documents`（メタデータ・改廃状態） | `knowledge/documents.json` を編集 → `npm run knowledge:sync` | 法令・エビデンスチェッカーが File Search で検索。`status=active` のみ |
+| 8.1 法令・行政ガイドライン | Claude Files API（本文）＋ `knowledge_documents`（メタデータ・改廃状態・`anthropic_file_id`） | `knowledge/documents.json` を編集 → `npm run knowledge:sync` | 法令・エビデンスチェッカーに文書として添付。`status=active` かつ商材区分に該当するもの（最大 `MAX_LAW_DOCUMENTS` 件） |
 | 8.2 商材・商品情報 | `products`, `evidence_documents` | SQL / Supabase の Table Editor | 商品が特定されていれば全チェッカーに提示。訴求可能範囲が未登録なら「未確認」として扱う |
 | 8.3 クライアント独自ルール | `client_rules` | 同上（`status=active` かつ承認者・承認日を記入） | 法令と区別して提示。`keywords` は事前検出のヒント |
 | 8.4 表現事例 | `creative_cases` | フィードバック承認で自動登録、または手動 | `approval_status=approved` のみ最大10件。参考情報として提示 |
@@ -12,8 +12,11 @@
 ## 8.1 法令・ガイドライン
 
 - 資料ごとに **発行元・公開日・適用開始日・更新日・状態** を `knowledge/documents.json` に記録します。
-- 改正・廃止時は旧資料を `superseded` / `repealed` にして同期 → Vector Store から外れ、検索に出なくなります。
-- 内容（checksum）が変わった資料は再アップロードされます。
+- 改正・廃止時は旧資料を `superseded` / `repealed` にして同期 → Files API から削除され、審査に添付されなくなります。
+- 内容（checksum）が変わった資料は新しい版を登録し、DB を切り替えてから旧版を削除します。
+- `effective_to`（適用終了日）を過ぎた資料も添付しません。
+- `applies_to_categories` に商材区分コードを入れると、その区分の審査にだけ添付します（空なら全区分。商材区分が不明な審査には全資料を添付）。
+- 形式は PDF（`.pdf`）とテキスト（`.txt` / `.md`）。PDF は 1ファイル 100 ページ程度までに分けると扱いやすく、費用も抑えられます。資料は審査のたびにモデルへ送られる（プロンプトキャッシュで割引）ため、関係する範囲に絞って登録してください。
 - 同期のたびに `audit_logs` に記録されます。
 
 候補（公式サイトから最新版を取得して登録してください）:

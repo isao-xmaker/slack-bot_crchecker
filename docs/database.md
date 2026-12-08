@@ -1,6 +1,6 @@
 # データベース設計（Supabase / PostgreSQL）
 
-定義: `supabase/migrations/20261208000000_init.sql`
+定義: `supabase/migrations/`（`20261208000000_init.sql` に続けて、ファイル名順に適用）
 
 ## 方針
 
@@ -54,7 +54,7 @@ erDiagram
 
 | テーブル | 階層 | 内容 |
 |---|---|---|
-| `knowledge_documents` | 8.1 法令・ガイドライン | メタデータと改廃状態（`status`: draft / active / superseded / repealed）。本文は OpenAI Vector Store。`doc_key` で `knowledge/documents.json` と突き合わせ |
+| `knowledge_documents` | 8.1 法令・ガイドライン | メタデータと改廃状態（`status`: draft / active / superseded / repealed）。本文は Claude Files API（`anthropic_file_id`）。`doc_key` で `knowledge/documents.json` と突き合わせ |
 | `products` / `evidence_documents` | 8.2 商材・商品 | 上記 |
 | `client_rules` | 8.3 クライアント独自ルール | `rule_type`（禁止表現／推奨表現／必須注釈／表記／媒体ルール／合意済み判断）, `keywords`（事前検出用）, `severity`, `status`, `approved_by/at` |
 | `creative_cases` | 8.4 表現事例 | `outcome`（承認／差し戻し／修正後承認）, 修正前後, 理由, `approval_status`。**approved のみ審査で参照** |

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ReviewEngine } from '../src/review/engine.js';
 import type { ReviewInput } from '../src/review/types.js';
 import type { ReviewFindingRow } from '../src/db/types.js';
-import { checkerOutput, hasImage, integrated, integratedFinding, material, MockLlm } from './helpers/fixtures.js';
+import { checkerOutput, documentIds, hasImage, integrated, integratedFinding, material, MockLlm } from './helpers/fixtures.js';
+import { REVIEW_SYSTEM } from '../src/review/prompts/checkers.js';
 
 const baseInput = (over: Partial<ReviewInput> = {}): ReviewInput => ({
   requestId: 'req1',
@@ -10,7 +11,7 @@ const baseInput = (over: Partial<ReviewInput> = {}): ReviewInput => ({
   targets: ['banner', 'copy'],
   copyText: 'シミが消える美容液',
   extraContext: null,
-  images: [{ assetId: 'a1', label: '画像1: banner.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,AAAA' }],
+  images: [{ assetId: 'a1', label: '画像1: banner.png', mimeType: 'image/png', base64: 'AAAA' }],
   knowledge: {
     category: { code: 'cosmetics', name: '化粧品', description: null, applicable_rules: [], is_active: true },
     client: null,
@@ -18,7 +19,9 @@ const baseInput = (over: Partial<ReviewInput> = {}): ReviewInput => ({
     evidence: [],
     clientRules: [],
     cases: [],
-    vectorStoreIds: ['vs_1'],
+    lawDocuments: [
+      { id: 'kd1', fileId: 'file_1', title: '医薬品等適正広告基準', issuer: '厚生労働省', docType: 'guideline', effectiveFrom: '2017-09-29', sourceUrl: null },
+    ],
   },
   previousFindings: [],
   ...over,
@@ -51,10 +54,11 @@ describe('ReviewEngine', () => {
     expect(stages).toHaveLength(3);
     expect(out.result.overall_risk).toBe('high');
     expect(out.usage.total).toBe(15 * 7);
-    expect(out.knowledgeRefs).toHaveLength(1); // 重複排除される
+    expect(out.model).toBe('model-x');
+    expect(out.knowledgeRefs).toEqual([{ documentId: 'kd1', fileId: 'file_1', title: '医薬品等適正広告基準' }]);
   });
 
-  it('画像は書き起こし・ビジュアル・文脈チェッカーにだけ渡し、ファイル検索は法令・エビデンスだけで使う', async () => {
+  it('画像は書き起こし・ビジュアル・文脈チェッカーにだけ渡し、法令資料は法令・エビデンスだけに添付する', async () => {
     const llm = new MockLlm(responses);
     await engine(llm).run(baseInput());
     const by = (n: string) => llm.calls.find((c) => c.schemaName === n)!;
@@ -63,9 +67,36 @@ describe('ReviewEngine', () => {
     expect(hasImage(by('context_checker').content)).toBe(true);
     expect(hasImage(by('legal_checker').content)).toBe(false);
     expect(hasImage(by('expression_checker').content)).toBe(false);
-    expect(by('legal_checker').fileSearch?.vectorStoreIds).toEqual(['vs_1']);
-    expect(by('evidence_checker').fileSearch?.vectorStoreIds).toEqual(['vs_1']);
-    expect(by('visual_checker').fileSearch).toBeUndefined();
+    expect(documentIds(by('legal_checker').content)).toEqual(['file_1']);
+    expect(documentIds(by('evidence_checker').content)).toEqual(['file_1']);
+    expect(documentIds(by('visual_checker').content)).toEqual([]);
+    expect(documentIds(by('integrated_review').content)).toEqual([]);
+    // 資料はキャッシュを効かせるため先頭に置く
+    expect(by('legal_checker').content[0]!.type).toBe('document');
+  });
+
+  it('5チェッカーは同じ system を使い（キャッシュ共有）、担当観点はユーザーメッセージ側で渡す', async () => {
+    const llm = new MockLlm(responses);
+    await engine(llm).run(baseInput());
+    const checkers = llm.calls.filter((c) => c.schemaName.endsWith('_checker'));
+    expect(checkers).toHaveLength(5);
+    for (const c of checkers) expect(c.system).toBe(REVIEW_SYSTEM);
+    const legal = JSON.stringify(checkers.find((c) => c.schemaName === 'legal_checker')!.content);
+    expect(legal).toContain('法令チェッカー');
+    expect(legal).not.toContain('ビジュアルチェッカー');
+  });
+
+  it('登録資料がなければ参照資料は空で、法令の根拠は一般知識として扱うよう伝える', async () => {
+    const llm = new MockLlm(responses);
+    const out = await engine(llm).run(baseInput({ knowledge: { ...baseInput().knowledge, lawDocuments: [] } }));
+    expect(out.knowledgeRefs).toEqual([]);
+    expect(JSON.stringify(llm.calls.find((c) => c.schemaName === 'legal_checker')!.content)).toContain('登録資料なし');
+  });
+
+  it('拒否時のフォールバックで別モデルが応答したら、結果のモデル欄に併記する', async () => {
+    const llm = new MockLlm(responses, { legal_checker: 'fallback-model' });
+    const out = await engine(llm).run(baseInput());
+    expect(out.model).toBe('model-x（フォールバック: fallback-model）');
   });
 
   it('画像がなければ書き起こしを省略する', async () => {

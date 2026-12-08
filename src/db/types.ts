@@ -51,6 +51,20 @@ export interface EvidenceRow {
   valid_to: string | null;
 }
 
+export interface KnowledgeDocumentRow {
+  id: string;
+  doc_key: string | null;
+  doc_type: string;
+  title: string;
+  issuer: string;
+  source_url: string | null;
+  effective_from: string | null;
+  effective_to: string | null;
+  status: 'draft' | 'active' | 'superseded' | 'repealed';
+  applies_to_categories: string[];
+  anthropic_file_id: string | null;
+}
+
 export interface ChannelBindingRow {
   slack_channel_id: string;
   client_id: string | null;

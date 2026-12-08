@@ -7,17 +7,18 @@ export interface CheckerSpec {
   label: string;
   /** 画像を直接見せるか（false の場合は書き起こしテキストで判断） */
   needsImages: boolean;
-  /** 法令・ガイドラインの Vector Store を検索させるか */
-  useFileSearch: boolean;
-  instructions: string;
+  /** 登録済みの法令・ガイドライン資料（Files API）を添付するか */
+  useLawDocuments: boolean;
+  /** 担当観点の指示。共通指示（REVIEW_SYSTEM）とは分けてユーザーメッセージ側に置く */
+  focus: string;
 }
 
 const FOCUS: Record<CheckerName, string> = {
   legal: `
 # あなたの担当: 法令チェッカー
 商材区分に応じて適用される法令・告示・通知・行政ガイドラインとの関係を確認する。
-- ファイル検索ツールが使える場合は、関係しそうな論点ごとに検索し、該当する資料名と該当箇所を basis に記載する。
-- 検索で根拠が見つからない論点は、一般知識に基づくことを明示する（layer="general_knowledge"）。
+- 法令・ガイドラインの資料が添付されている場合は、論点ごとに該当する資料を確認し、資料名（title）と条項・該当箇所を basis に記載する。
+- 添付資料で根拠が確認できない論点は、一般知識に基づくことを明示する（layer="general_knowledge"）。
 - 商材区分が不明の場合、区分次第で結論が変わる論点は pending にする。
 - 個別の言い回しの良し悪し（表現チェッカー担当）より、「どの法令・基準のどの論点に触れるか」に集中する。
 `,
@@ -56,16 +57,21 @@ const FOCUS: Record<CheckerName, string> = {
 `,
 };
 
-export const CHECKERS: CheckerSpec[] = [
-  { name: 'legal', label: '法令チェッカー', needsImages: false, useFileSearch: true, instructions: '' },
-  { name: 'expression', label: '表現チェッカー', needsImages: false, useFileSearch: false, instructions: '' },
-  { name: 'visual', label: 'ビジュアルチェッカー', needsImages: true, useFileSearch: false, instructions: '' },
-  { name: 'context', label: '文脈チェッカー', needsImages: true, useFileSearch: false, instructions: '' },
-  { name: 'evidence', label: 'エビデンスチェッカー', needsImages: false, useFileSearch: true, instructions: '' },
-].map((c) => ({
-  ...(c as CheckerSpec),
-  instructions: [COMMON_PRINCIPLES, REGULATORY_VIEWPOINTS, FOCUS[c.name as CheckerName].trim()].join('\n\n'),
-}));
+/**
+ * 5チェッカー共通の指示。system に置き、プロンプトキャッシュを全チェッカーで共有する
+ * （担当観点ごとに system を変えるとキャッシュが共有されないため、観点は focus としてユーザーメッセージ側に置く）
+ */
+export const REVIEW_SYSTEM = [COMMON_PRINCIPLES, REGULATORY_VIEWPOINTS].join('\n\n');
+
+export const CHECKERS: CheckerSpec[] = (
+  [
+    { name: 'legal', label: '法令チェッカー', needsImages: false, useLawDocuments: true },
+    { name: 'expression', label: '表現チェッカー', needsImages: false, useLawDocuments: false },
+    { name: 'visual', label: 'ビジュアルチェッカー', needsImages: true, useLawDocuments: false },
+    { name: 'context', label: '文脈チェッカー', needsImages: true, useLawDocuments: false },
+    { name: 'evidence', label: 'エビデンスチェッカー', needsImages: false, useLawDocuments: true },
+  ] as const
+).map((c) => ({ ...c, focus: FOCUS[c.name].trim() }));
 
 export const MATERIAL_INSTRUCTIONS = `
 あなたは広告クリエイティブの書き起こし担当です。判断や評価はせず、事実だけを正確に記録してください。

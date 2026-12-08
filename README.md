@@ -17,7 +17,7 @@
 | 文脈審査 | 法令／表現／ビジュアル／文脈／エビデンスの5観点で並列審査し、統合 |
 | 修正提案 | 指摘ごとに、訴求意図を保ちながらリスクを下げる代替表現 |
 | 再審査 | 結果スレッドに修正版を投稿すると、前回指摘の解消状況と新たなリスクを確認 |
-| ナレッジ参照 | 法令・ガイドライン（OpenAI File Search）、商品情報・エビデンス、クライアント独自ルール、過去事例（Supabase）を区別して参照 |
+| ナレッジ参照 | 法令・ガイドライン（Claude Files API に登録した現行資料を添付）、商品情報・エビデンス、クライアント独自ルール、過去事例（Supabase）を区別して参照 |
 | フィードバック | 指摘ごとに「妥当／過剰判定／修正案採用／コメント」、全体に「見逃し報告」。責任者が承認したものだけを事例ナレッジに反映 |
 | 審査履歴・監査 | 依頼・素材・結果・指摘・修正履歴・フィードバック・操作ログを記録（監査ログは追記専用） |
 
@@ -44,7 +44,7 @@ Slack ──(Socket Mode / HTTP)──▶ Bolt (Node.js/TS) ──▶ 受付・�
                                                                          │
            Supabase (Postgres / Storage) ◀──── 審査サービス ◀────────────┘
                                                    │
-                                OpenAI Responses API（構造化出力・File Search）
+                                Claude API（構造化出力・Files API）
 ```
 
 詳細は [docs/architecture.md](docs/architecture.md)。
@@ -53,15 +53,15 @@ Slack ──(Socket Mode / HTTP)──▶ Bolt (Node.js/TS) ──▶ 受付・�
 |---|---|
 | Slack 連携 | Slack Bolt for JavaScript v5 |
 | バックエンド | Node.js 22+ / TypeScript |
-| AI 審査 | OpenAI Responses API（Structured Outputs、`store: false`） |
-| ナレッジ検索 | OpenAI File Search（Vector Store。`status=active` の資料のみ検索） |
+| AI 審査 | Claude API（既定は Opus。`CLAUDE_MODEL` で変更可。構造化出力、プロンプトキャッシュ、拒否時の自動フォールバック） |
+| 法令ナレッジ | Claude Files API（`status=active` の資料だけを登録し、法令・エビデンス観点の審査に文書として添付） |
 | DB / ファイル | Supabase（PostgreSQL / 非公開 Storage バケット） |
 
 ## セットアップ
 
-1. **Supabase**: プロジェクトを作成し、`supabase/migrations/20261208000000_init.sql` を実行（SQL Editor または `supabase db push`）。必要に応じて `supabase/seed.example.sql` を参考に初期データを登録
+1. **Supabase**: プロジェクトを作成し、`supabase/migrations/` の SQL をファイル名順に実行（SQL Editor または `supabase db push`）。必要に応じて `supabase/seed.example.sql` を参考に初期データを登録
 2. **Slack App**: `slack/manifest.yml` からアプリを作成し、ワークスペースにインストール → [docs/slack-app-setup.md](docs/slack-app-setup.md)
-3. **OpenAI**: API キーを発行。法令・ガイドラインを使う場合は Vector Store を作成し、`knowledge/` の手順で同期 → [knowledge/README.md](knowledge/README.md)
+3. **Claude API**: [Claude Console](https://platform.claude.com/) で API キーを発行し `ANTHROPIC_API_KEY` に設定（ローカル開発だけなら `ant auth login` でサインインしてもよい）。法令・ガイドラインを使う場合は `knowledge/` の手順で同期 → [knowledge/README.md](knowledge/README.md)
 4. **環境変数**: `.env.example` を `.env` にコピーして設定
 5. **起動**
 
@@ -98,7 +98,7 @@ npm test
 npm run typecheck
 ```
 
-テストは外部サービスに接続せず、インメモリの Store とモック LLM で、受付判定・重複排除・判定保留・再審査の引き継ぎ・ファイル検証（SSRF / 形式偽装 / サイズ）・Block Kit の上限・フィードバック承認・Bolt への配線・OpenAI strict スキーマ変換を検証しています。
+テストは外部サービスに接続せず、インメモリの Store とモック LLM で、受付判定・重複排除・判定保留・再審査の引き継ぎ・ファイル検証（SSRF / 形式偽装 / サイズ）・Block Kit の上限・フィードバック承認・Bolt への配線・構造化出力のスキーマ変換・法令資料の添付先とキャッシュ配置を検証しています。
 
 ```
 src/

@@ -1,9 +1,9 @@
 import type { NewFinding, Store } from '../db/repository.js';
 import type { ReviewFindingRow, ReviewRequestRow } from '../db/types.js';
 import type { AssetStorage } from '../ingest/storage.js';
-import { toDataUrl } from '../ingest/storage.js';
+import { sniffImageType } from '../ingest/fileValidation.js';
 import type { EngineOutput, ReviewEngine } from '../review/engine.js';
-import type { ImageInput, KnowledgeContext, ReviewInput } from '../review/types.js';
+import type { ImageInput, KnowledgeContext, LawDocument, ReviewInput } from '../review/types.js';
 import { errorMessage, UserFacingError } from '../util/errors.js';
 import type { Logger } from '../util/logger.js';
 
@@ -19,7 +19,8 @@ export interface ReviewServiceDeps {
   storage: AssetStorage;
   engine: ReviewEngine;
   notifier: ReviewNotifier;
-  vectorStoreIds: string[];
+  /** 1回の審査に添付する法令・ガイドライン資料の上限 */
+  maxLawDocuments: number;
   logger: Logger;
 }
 
@@ -31,14 +32,24 @@ export class ReviewService {
     const product = req.product_id ? await store.getProduct(req.product_id) : null;
     const clientId = req.client_id ?? product?.client_id ?? null;
     const categoryCode = req.category_code ?? product?.category_code ?? null;
-    const [client, category, evidence, clientRules, cases] = await Promise.all([
+    const [client, category, evidence, clientRules, cases, lawRows] = await Promise.all([
       clientId ? store.getClient(clientId) : Promise.resolve(null),
       categoryCode ? store.getCategory(categoryCode) : Promise.resolve(null),
       product ? store.listEvidence(product.id) : Promise.resolve([]),
       clientId ? store.listClientRules(clientId, product?.id ?? null, req.media) : Promise.resolve([]),
       store.listCreativeCases({ categoryCode, clientId, limit: 10 }),
+      store.listLawDocuments(categoryCode, this.deps.maxLawDocuments),
     ]);
-    return { category, client, product, evidence, clientRules, cases, vectorStoreIds: this.deps.vectorStoreIds };
+    const lawDocuments: LawDocument[] = lawRows.map((d) => ({
+      id: d.id,
+      fileId: d.anthropic_file_id!,
+      title: d.title,
+      issuer: d.issuer,
+      docType: d.doc_type,
+      effectiveFrom: d.effective_from,
+      sourceUrl: d.source_url,
+    }));
+    return { category, client, product, evidence, clientRules, cases, lawDocuments };
   }
 
   async buildInput(req: ReviewRequestRow): Promise<ReviewInput> {
@@ -50,11 +61,14 @@ export class ReviewService {
       if (a.kind !== 'image' || !a.storage_path || a.deleted_at) continue;
       n += 1;
       const bytes = await storage.get(a.storage_path);
+      // 保存時の申告ではなく実バイト列で形式を確かめる（取り込み時にも判定済み）
+      const mimeType = sniffImageType(bytes);
+      if (!mimeType) throw new UserFacingError(`画像${n} の形式を判別できませんでした。PNG / JPEG / WebP / GIF で送り直してください。`);
       images.push({
         assetId: a.id,
         label: `画像${n}${a.file_name ? `: ${a.file_name}` : ''}`,
-        mimeType: a.mime_type ?? 'image/png',
-        dataUrl: toDataUrl(bytes, a.mime_type ?? 'image/png'),
+        mimeType,
+        base64: Buffer.from(bytes).toString('base64'),
       });
     }
     const previousFindings = req.parent_request_id ? await store.listFindings(req.parent_request_id) : [];
