@@ -106,7 +106,15 @@ ant auth login
 |---|---|
 | **OAuth & Permissions** → Bot User OAuth Token（`xoxb-`） | `SLACK_BOT_TOKEN` |
 | **Basic Information** → Signing Secret | `SLACK_SIGNING_SECRET` |
-| **Basic Information** → App-Level Tokens → **Generate**（スコープ `connections:write`、`xapp-`） | `SLACK_APP_TOKEN` |
+| **Basic Information** → App-Level Tokens → **Generate Token and Scopes**（スコープ `connections:write`） | `SLACK_APP_TOKEN` |
+
+App-Level Token が **`xoxe.xapp-` で始まる** 場合（12時間で失効する種類）は、次の3つも控えてください。Bot が自動で更新し続けます（詳しくは [slack-app-setup.md](slack-app-setup.md#app-level-token-のローテーションxoxexapp--で始まる場合)）。
+
+| 取得場所 | `.env` の変数 |
+|---|---|
+| トークン発行時に一緒に表示される Refresh Token（`xoxe-1-`。**一度しか表示されない**） | `SLACK_APP_REFRESH_TOKEN` |
+| **Basic Information** → App Credentials → Client ID | `SLACK_CLIENT_ID` |
+| **Basic Information** → App Credentials → Client Secret | `SLACK_CLIENT_SECRET` |
 
 ### 3-3. 試験用チャンネルを用意する
 
@@ -141,6 +149,7 @@ cp .env.example .env
 | 変数 | 値 |
 |---|---|
 | `SLACK_BOT_TOKEN` / `SLACK_SIGNING_SECRET` / `SLACK_APP_TOKEN` | STEP 3 |
+| `SLACK_APP_REFRESH_TOKEN` / `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | STEP 3（App-Level Token が `xoxe.xapp-` で始まる場合のみ） |
 | `SLACK_SOCKET_MODE` | `true` |
 | `SLACK_REVIEW_CHANNEL_IDS` | STEP 3-3 のチャンネルID（試験中は1つに限定する） |
 | `ANTHROPIC_API_KEY` | STEP 2（`ant auth login` を使うなら空のまま） |
@@ -333,6 +342,8 @@ npm start
 |---|---|
 | 起動時に「環境変数の設定に誤りがあります」 | 表示された変数を `.env` で確認する。`MAX_FILE_SIZE_MB` は 7.5 以下、`MAX_FILES_PER_REQUEST` は 20 以下 |
 | 起動時・審査時に「…の内容に誤りがあります」 | 表示されたファイルと項目（例: `products.0.category`）を直す。商材区分は [knowledge.md](knowledge.md#商材区分) の名前で書く |
+| 起動時に「SLACK_APP_TOKEN … が必要です」 | `SLACK_APP_TOKEN` に App-Level Token（`xapp-` または `xoxe.xapp-`）が入っているか。Bot トークン（`xoxb-`）と取り違えていないか |
+| 起動時に「App-Level Token を更新できませんでした」（`invalid_refresh_token`） | Refresh Token が使用済み・誤り。App-Level Token を作り直し、`SLACK_APP_TOKEN` と `SLACK_APP_REFRESH_TOKEN` を新しい値にする。`SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` も確認する |
 | 起動時に「Slack の認証に失敗しました」 | `SLACK_BOT_TOKEN` が `xoxb-` で始まるか。アプリを再インストールした後はトークンが変わる |
 | 投稿しても Bot が反応しない | Bot をチャンネルに招待したか。`SLACK_REVIEW_CHANNEL_IDS` にそのチャンネルが入っているか。トリガー語（`SLACK_TRIGGER_KEYWORDS`）を含めたか。Socket Mode なら `SLACK_APP_TOKEN` が正しいか |
 | 「外部AIサービスへの素材送信が…」と出る | `EXTERNAL_AI_SENDING_APPROVED=true` にして再起動する（STEP 0 の確認後） |

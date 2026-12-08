@@ -6,7 +6,9 @@ import { loadConfig } from './knowledge/clientConfig.js';
 import { LawLibrary } from './knowledge/lawLibrary.js';
 import { ClaudeLlmClient } from './review/llm.js';
 import { Reviewer } from './review/reviewer.js';
+import { WebClient } from '@slack/web-api';
 import { createSlackApp } from './slack/app.js';
+import { AppTokenManager } from './slack/appToken.js';
 import { ReviewHandler } from './slack/handler.js';
 import { registerListeners } from './slack/listeners.js';
 import { WebClientSlackApi } from './slack/slackApi.js';
@@ -20,7 +22,33 @@ async function main() {
   const initial = loadConfig(env.CONFIG_DIR);
   logger.info({ channels: Object.keys(initial.channels).length, clients: initial.clients.size }, 'config loaded');
 
-  const app = createSlackApp(env);
+  // App-Level Token が 12時間で失効する種類なら、起動時に更新し、以後も失効前に自動で更新する
+  let appToken: AppTokenManager | undefined;
+  if (env.SLACK_SOCKET_MODE && env.SLACK_APP_TOKEN) {
+    const oauth = new WebClient();
+    appToken = new AppTokenManager({
+      initialToken: env.SLACK_APP_TOKEN,
+      refreshToken: env.SLACK_APP_REFRESH_TOKEN,
+      storePath: join(env.DATA_DIR, 'slack-app-token.json'),
+      refresh: (refreshToken) =>
+        oauth.oauth.v2.access({
+          client_id: env.SLACK_CLIENT_ID!,
+          client_secret: env.SLACK_CLIENT_SECRET!,
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+        }),
+      logger,
+    });
+    try {
+      await appToken.start();
+    } catch (e) {
+      throw new Error(
+        `Slack の App-Level Token を更新できませんでした（SLACK_APP_REFRESH_TOKEN・SLACK_CLIENT_ID・SLACK_CLIENT_SECRET を確認してください。Refresh Token は一度使うと無効になるため、作り直しが必要な場合があります）: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+
+  const app = createSlackApp(env, appToken);
   try {
     await app.init();
   } catch (e) {
@@ -68,6 +96,7 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     logger.info({ signal, pendingReviews: handler.pending }, 'shutting down');
+    appToken?.stop();
     await app.stop().catch(() => undefined);
     // 実行中の審査が終わるまで最大 3 分待つ（途中で止まった依頼は、利用者が「再審査」と書けばやり直せる）
     await Promise.race([handler.idle(), new Promise((r) => setTimeout(r, 180_000))]);

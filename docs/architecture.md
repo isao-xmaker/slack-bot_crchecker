@@ -56,6 +56,7 @@ Bot が関わったスレッドへの返信は、画像付き・「再審査」�
 | ファイル | 役割 |
 |---|---|
 | `src/index.ts` | 起動（環境変数・設定の検証 → Slack 認証 → 法令資料の同期 → 待ち受け） |
+| `src/slack/appToken.ts` | 12時間で失効する App-Level Token（`xoxe.xapp-`）の自動更新 |
 | `src/slack/listeners.ts` | Slack イベントの登録（message、フィードバックの action） |
 | `src/slack/handler.ts` | 受付判定、条件の決定、受付メッセージ、審査の実行と結果投稿 |
 | `src/slack/thread.ts` | スレッドから前回結果・素材・指定を取り出す |

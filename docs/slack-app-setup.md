@@ -9,6 +9,20 @@
 5. Socket Mode の場合: **Basic Information → App-Level Tokens** で `connections:write` 付きトークン（`xapp-...`）を発行し `SLACK_APP_TOKEN` に設定、`SLACK_SOCKET_MODE=true`
 6. 審査用チャンネルに Bot を招待（`/invite @yakuji-check`）。チャンネルIDを `SLACK_REVIEW_CHANNEL_IDS` に設定すると、そのチャンネルだけで受け付ける
 
+### App-Level Token のローテーション（`xoxe.xapp-` で始まる場合）
+
+アプリでトークンのローテーションが有効だと、App-Level Token は `xapp-` ではなく **`xoxe.xapp-` で始まり、12時間で失効** します（一度有効にすると元に戻せません）。この場合は次の3つも `.env` に設定してください。Bot が起動時と失効の1時間前に自動で更新します。
+
+| 変数 | 取得場所 |
+|---|---|
+| `SLACK_APP_REFRESH_TOKEN` | App-Level Token を発行したときに一緒に表示される Refresh Token（`xoxe-1-`）。**発行時に一度しか表示されない**ので必ず控える |
+| `SLACK_CLIENT_ID` | **Basic Information → App Credentials** の Client ID |
+| `SLACK_CLIENT_SECRET` | 同 Client Secret |
+
+- 更新すると新しい Refresh Token が発行され、古いものは使えなくなります。Bot は最新の値を `data/slack-app-token.json`（本人だけが読める権限、`.gitignore` 済み）に保存し、再起動時はこちらを使います。
+- **`data/` を消すと更新できなくなります**（`.env` の Refresh Token は使用済みのため）。その場合は App-Level Token を作り直し、`.env` の `SLACK_APP_TOKEN` と `SLACK_APP_REFRESH_TOKEN` を新しい値にしてください（`.env` の値が変わると自動で新しい値から始め直します）。
+- コンテナで動かす場合は `data/` を永続ボリュームにしてください。
+
 ### HTTP モード（本番）
 
 `slack/manifest.yml` の `socket_mode_enabled: false` とし、以下2か所に `https://<host>/slack/events` を設定します。

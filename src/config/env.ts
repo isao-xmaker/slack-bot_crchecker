@@ -19,6 +19,10 @@ const EnvSchema = z.object({
   SLACK_BOT_TOKEN: z.string().startsWith('xoxb-'),
   SLACK_SIGNING_SECRET: z.string().min(1),
   SLACK_APP_TOKEN: z.string().optional(),
+  /** App-Level Token のローテーションが有効なアプリ（トークンが xoxe.xapp- で始まる）の場合のみ */
+  SLACK_APP_REFRESH_TOKEN: z.string().optional(),
+  SLACK_CLIENT_ID: z.string().optional(),
+  SLACK_CLIENT_SECRET: z.string().optional(),
   SLACK_SOCKET_MODE: bool,
   PORT: z.coerce.number().int().positive().default(3000),
   SLACK_REVIEW_CHANNEL_IDS: csv,
@@ -58,8 +62,24 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     throw new Error(`環境変数の設定に誤りがあります:\n${issues}\n.env.example を参照してください。`);
   }
   const env = parsed.data;
-  if (env.SLACK_SOCKET_MODE && !env.SLACK_APP_TOKEN?.startsWith('xapp-')) {
-    throw new Error('SLACK_SOCKET_MODE=true の場合は SLACK_APP_TOKEN (xapp-...) が必要です。');
+  if (env.SLACK_SOCKET_MODE) {
+    const t = env.SLACK_APP_TOKEN ?? '';
+    if (!t.startsWith('xapp-') && !t.startsWith('xoxe.xapp-')) {
+      throw new Error(
+        'SLACK_SOCKET_MODE=true の場合は SLACK_APP_TOKEN（xapp- または xoxe.xapp- で始まる App-Level Token）が必要です。Slack アプリの Basic Information → App-Level Tokens で発行してください。',
+      );
+    }
+    if (t.startsWith('xoxe.xapp-')) {
+      const missing = (['SLACK_APP_REFRESH_TOKEN', 'SLACK_CLIENT_ID', 'SLACK_CLIENT_SECRET'] as const).filter((k) => !env[k]);
+      if (missing.length > 0) {
+        throw new Error(
+          `SLACK_APP_TOKEN が xoxe.xapp- で始まる（12時間で失効し、自動更新が必要な）トークンです。次の設定も必要です: ${missing.join(', ')}（docs/slack-app-setup.md の「App-Level Token のローテーション」を参照）`,
+        );
+      }
+      if (!env.SLACK_APP_REFRESH_TOKEN!.startsWith('xoxe-')) {
+        throw new Error('SLACK_APP_REFRESH_TOKEN は xoxe-1- で始まる Refresh Token を設定してください。');
+      }
+    }
   }
   return {
     ...env,
