@@ -5,8 +5,6 @@ const base = {
   SLACK_BOT_TOKEN: 'xoxb-1',
   SLACK_SIGNING_SECRET: 's',
   SLACK_SOCKET_MODE: 'false',
-  SUPABASE_URL: 'https://x.supabase.co',
-  SUPABASE_SERVICE_ROLE_KEY: 'k',
 };
 
 describe('loadEnv', () => {
@@ -16,6 +14,10 @@ describe('loadEnv', () => {
     expect(env.SLACK_TRIGGER_KEYWORDS).toEqual(['薬事チェック']);
     expect(env.EXTERNAL_AI_SENDING_APPROVED).toBe(false);
     expect(env.maxFileSizeBytes).toBe(7 * 1024 * 1024);
+    expect([env.CONFIG_DIR, env.KNOWLEDGE_DIR, env.DATA_DIR]).toEqual(['config', 'knowledge', 'data']);
+  });
+  it('Slack と Claude 以外の外部サービスの設定は不要', () => {
+    expect(() => loadEnv(base)).not.toThrow();
   });
   it('Claude の既定モデルと effort high を補う。API キーは任意（未設定なら SDK の既定の認証を使う）', () => {
     const env = loadEnv(base);
@@ -36,6 +38,6 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...base, SLACK_SOCKET_MODE: 'true' })).toThrow('SLACK_APP_TOKEN');
   });
   it('不足・不正な値はまとめて案内する', () => {
-    expect(() => loadEnv({ ...base, SLACK_BOT_TOKEN: 'bad', SUPABASE_URL: 'nope' })).toThrow(/SLACK_BOT_TOKEN[\s\S]*SUPABASE_URL/);
+    expect(() => loadEnv({ ...base, SLACK_BOT_TOKEN: 'bad', PORT: 'x' })).toThrow(/SLACK_BOT_TOKEN[\s\S]*PORT/);
   });
 });

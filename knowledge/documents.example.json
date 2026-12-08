@@ -33,6 +33,6 @@
     "issuer": "消費者庁",
     "status": "superseded",
     "applies_to_categories": [],
-    "notes": "superseded にすると Files API から削除され、審査で参照されなくなる"
+    "notes": "superseded にすると審査で参照されなくなる（Files API の旧ファイルは --prune で削除）"
   }
 ]

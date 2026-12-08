@@ -1,0 +1,19 @@
+# チャンネルごとの既定値（このファイルをコピーして config/channels.yml を作る）
+#   cp config/channels.example.yml config/channels.yml
+#
+# キーは Slack のチャンネルID（チャンネル名を右クリック →「チャンネル詳細を表示」の一番下）。
+# すべて省略可。依頼文に「区分：化粧品」「商品：○○」と書けば、そちらが優先される。
+#   client   … config/clients/<ファイル>.yml の id
+#   product  … そのクライアントの products[].name（または official_name）
+#   category … 商材区分（コードでも日本語名でも可：cosmetics / 化粧品 / 機能性表示食品 / トクホ など）
+#   media    … 媒体名（クライアントルールの media と一致したものだけが適用される）
+#   label    … メモ（Bot は使わない）
+channels:
+  C0123456789:
+    label: サンプル社 美白美容液（Meta 広告）
+    client: sample
+    product: ホワイトセラム
+    media: Meta
+  C0987654321:
+    label: サンプル社 全般（商品は依頼文で「商品：○○」と指定）
+    client: sample

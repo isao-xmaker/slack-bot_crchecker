@@ -2,116 +2,75 @@
 
 ## 全体像
 
-```mermaid
-flowchart LR
-  subgraph Slack
-    U[制作担当者] -->|画像+コピー投稿 / メンション| CH[#creative-check]
-    U -->|/check-creative| CMD[モーダル]
-    CH -->|スレッドに修正版| CH
-  end
-
-  subgraph Bot[Bot サーバー Node.js / TypeScript]
-    B[Bolt App<br/>Socket Mode or HTTP] --> L[リスナー<br/>message / command / view / action]
-    L --> I[IntakeService<br/>受付判定・重複排除・不足情報確認]
-    I --> G[ingest<br/>ファイル取得・形式検証]
-    I --> Q[ReviewQueue<br/>非同期・同時実行数制御]
-    Q --> S[ReviewService]
-    S --> E[ReviewEngine]
-    S --> N[SlackNotifier]
-  end
-
-  subgraph Supabase
-    DB[(PostgreSQL)]
-    ST[(Storage<br/>非公開バケット)]
-  end
-
-  subgraph Anthropic
-    R[Claude API<br/>Messages・構造化出力]
-    VS[(Files API<br/>法令・ガイドライン)]
-  end
-
-  CH -- events --> B
-  CMD -- interactivity --> B
-  G --> ST
-  I --> DB
-  S --> DB
-  S --> ST
-  E --> R
-  R --> VS
-  N -- chat.postMessage / update --> CH
 ```
+                        ┌──────────────────────────── Bot（Node.js / TypeScript, 1プロセス）────────────────────────────┐
+Slack ─ message イベント ─▶ listeners.ts ─▶ handler.ts（受付判定・重複排除・条件の決定）─▶ 審査キュー（p-limit）
+  ▲                                │                    │                                         │
+  │                                │ conversations.replies（前回結果・修正版を読む）             ▼
+  │                                ▼                    ▼                                  files.ts（画像取得）
+  │                          thread.ts            config/*.yml（クライアント・商品・ルール・事例）  │
+  │                                                                                               ▼
+  └──── chat.postMessage / chat.update ◀── blocks/result.ts ◀── guardrails.ts ◀── reviewer.ts ──▶ Claude API
+                                                                                     ▲             （Messages）
+                                                         knowledge/ ─ lawLibrary.ts ─┘ file_id ──▶ Claude Files API
+  └──── 指摘の「…」メニュー ─▶ feedback.ts ─▶ data/feedback.jsonl        審査ログ ─▶ data/reviews.jsonl
+```
+
+外部サービスは **Slack** と **Claude API** の2つだけです。
 
 ## 処理の流れ
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant U as 担当者
-  participant S as Slack
-  participant B as Bot (Bolt)
-  participant DB as Supabase
-  participant Q as キュー
-  participant AI as Claude API
+### 新規の審査
 
-  U->>S: 画像+「薬事チェックお願いします」
-  S->>B: message イベント
-  B->>B: 受付判定（チャンネル・トリガー語・メンション・スレッド）
-  B->>DB: 重複排除キーを登録（既にあれば終了）
-  B->>DB: review_requests 作成・監査ログ
-  B->>S: 受付メッセージ（スレッド）
-  B->>S: ファイル取得（files.slack.com のみ）
-  B->>DB: Storage 保存・review_assets 記録
-  alt 商材区分が不明
-    B->>S: 不足情報の確認（入力モーダル / 不明のまま審査）
-  else 確定
-    B->>Q: enqueue
-  end
-  Q->>DB: status=processing
-  Q->>AI: ① 素材の書き起こし
-  par ② 5観点を並列
-    Q->>AI: 法令（法令資料を添付）
-    Q->>AI: 表現
-    Q->>AI: ビジュアル（画像）
-    Q->>AI: 文脈（画像）
-    Q->>AI: エビデンス（法令資料を添付）
-  end
-  Q->>AI: ③ 統合
-  Q->>Q: ④ ガードレール（総合リスク・判定保留・根拠の確からしさ）
-  Q->>DB: review_results / review_findings 保存
-  Q->>S: 結果をスレッドに返信
-```
+1. 審査用チャンネルの投稿に、トリガー語（`SLACK_TRIGGER_KEYWORDS`）か Bot へのメンションがあれば依頼として受け付ける
+2. 投稿から画像・コピー・`区分：`・`商品：` を取り出す
+3. `config/` を読み、チャンネルの既定値と依頼文の指定からクライアント・商品・商材区分・媒体を決める（依頼文 ＞ チャンネル ＞ 商品に登録された区分）
+4. 商材区分が分からなければ、審査せずにスレッドで聞き返して終わる
+5. 受付メッセージをスレッドに投稿し、審査をキューに入れる（Slack への応答はここまでで返す）
+6. 画像を Slack から取得し、Claude に 1回だけ問い合わせる（資料 → 画像 → 依頼情報。詳細は [review-engine.md](review-engine.md)）
+7. ガードレールを適用し、結果をスレッドに投稿、受付メッセージを「完了」に更新、`data/reviews.jsonl` に記録
+
+### 区分の後追い・再審査
+
+Bot が関わったスレッドへの返信は、画像付き・「再審査」「修正版」「再チェック」・`区分：`/`商品：` を含むものを依頼として扱います。
+
+1. `conversations.replies` でスレッドを読む
+2. Bot が投稿した結果メッセージ（block_id が `rv_` で始まるブロック）を探し、最新のものを「前回の審査結果」とする
+3. 素材はスレッド内の利用者の投稿から、それぞれ最後に出てきたもの（画像・コピー・区分・商品）を使う。コピーだけ直した場合は前回の画像で審査する
+4. 前回結果を Claude に渡し、前回指摘 #1〜#n の解消状況と新たなリスクを判定させる
 
 ## 設計上の判断
 
-| 論点 | 判断 | 理由 |
-|---|---|---|
-| UI | Slack のみ（Web 画面なし） | 構想どおり。受付・結果・修正・フィードバックを Slack で完結 |
-| Slack 接続 | Socket Mode と HTTP の両対応 | 開発・社内運用は公開URL不要の Socket Mode、本番は HTTP（`/slack/events`、署名検証は Bolt） |
-| 起動トリガー | `message` イベントに一本化（キーワード or メンション） | `app_mention` と二重発火させない。権限も最小化できる |
-| 重複処理 | `slack_event_dedupe` に `msg:<channel>:<ts>` を一意登録 | Slack のリトライや複数インスタンスでも1回だけ受け付ける。加えて `review_requests(channel, message_ts)` に一意制約 |
-| 非同期 | Slack には即 ack、審査はプロセス内キュー（p-limit） | 3秒制限を守る。状態は DB に持ち、再起動時に `queued/processing` を再投入 |
-| 審査の分割 | 書き起こし → 5観点並列 → 統合 → 機械的ガードレール | 構想の役割分担どおり。並列で待ち時間を抑え、書き起こしを共有して読み違いを減らす |
-| AI | Claude API（既定は Opus、effort `high`） | 画像内の小さな注釈の読み取りと、組み合わせで生じる印象の判断に強いモデルを優先。モデルと effort は環境変数で変更できる |
-| 出力形式 | 構造化出力（Zod → JSON Schema、`output_config.format`） | Slack 表示・DB 保存・精度評価に使える安定した構造 |
-| 法令ナレッジ | 検索ではなく、現行資料を Files API から文書として添付 | 資料全体を読ませて取りこぼしを減らす。資料部分はプロンプトキャッシュで審査間に共有 |
-| 判定の最終決定 | AI の総合判定を機械ルールで慎重側に補正 | 「high が1つでもあれば高リスク」「区分不明は判定保留」などを AI 任せにしない |
-| 機密 | 送信承認フラグ、審査素材は Files API に保存しない、Storage 非公開、RLS で service_role 以外遮断 | 未公開クリエイティブ・クライアント情報の扱い |
+| 判断 | 理由 |
+|---|---|
+| データベースを持たない | 前回結果は Slack のスレッドに残っているので、それを読み返せば足りる。運用する外部サービスを Slack と Claude だけにする |
+| 設定は YAML ファイル | クライアント・商品・ルールは件数が少なく、変更は担当者が行う。差分が見やすく、審査のたびに読み直すので再起動不要 |
+| 法令資料は Files API に置く | 大きな PDF を毎回送らずに済み、プロンプトキャッシュも効く。ファイル名に内容のハッシュを入れて照合するので、状態を保存する場所が要らない |
+| AI 呼び出しは 1回 | 書き起こし→5観点→統合を1回の思考の中で行わせる。呼び出し回数・費用・待ち時間を抑える |
+| 画像は保存しない | Slack に残っている。審査のたびに Slack から取得し、Claude に直接送る |
+| 安全側のルールはコードで | 「high が1つでもあれば総合 high」「区分不明は判定保留」「一般知識だけの法的指摘は裏付けなし」「禁止キーワードの見落とし補完」は `guardrails.ts` で必ず適用する |
+| 受付は即応答、審査はバックグラウンド | Slack は 3秒以内の応答を求める。審査は 1〜3 分かかるため、受付メッセージを先に出して後から更新する |
 
 ## コンポーネント
 
-| パス | 役割 |
+| ファイル | 役割 |
 |---|---|
-| `src/slack/listeners/*` | Bolt のリスナー。ペイロードを解釈して IntakeService 等に渡すだけ |
-| `src/slack/intake.ts` | 受付判定（新規／再審査／無視）、受付メッセージ、ファイル取り込み、不足情報確認、キュー投入 |
-| `src/ingest/*` | Slack ファイルの取得（SSRF 対策・サイズ上限・シグネチャ検証）と Storage 保存 |
-| `src/jobs/reviewService.ts` | 依頼からエンジン入力を組み立て、結果を保存して通知 |
-| `src/jobs/queue.ts` | 同時実行数を絞った非同期実行と、再起動時の復旧 |
-| `src/review/engine.ts` | 4段階の審査パイプライン |
-| `src/review/guardrails.ts` | 総合リスク・判定保留・人の確認要否の機械的な補正 |
-| `src/jobs/feedbackService.ts` | 責任者承認と、事例ナレッジへの反映 |
-| `src/jobs/maintenance.ts` | 保存期間を過ぎた素材の削除、重複排除キーの掃除 |
+| `src/index.ts` | 起動（環境変数・設定の検証 → Slack 認証 → 法令資料の同期 → 待ち受け） |
+| `src/slack/listeners.ts` | Slack イベントの登録（message、フィードバックの action） |
+| `src/slack/handler.ts` | 受付判定、条件の決定、受付メッセージ、審査の実行と結果投稿 |
+| `src/slack/thread.ts` | スレッドから前回結果・素材・指定を取り出す |
+| `src/slack/files.ts` / `fileValidation.ts` | 画像の取得と検証（Slack 以外の URL は取得しない、実バイトで形式判定） |
+| `src/slack/blocks/` | 結果・受付・案内メッセージの Block Kit |
+| `src/slack/feedback.ts` | 指摘へのフィードバックを記録 |
+| `src/knowledge/categories.ts` | 商材区分と `区分：`/`商品：` の読み取り |
+| `src/knowledge/clientConfig.ts` | `config/` の読み込みと検証 |
+| `src/knowledge/lawLibrary.ts` | 法令資料の一覧と Files API の同期、区分に応じた選択 |
+| `src/review/reviewer.ts` | Claude への依頼の組み立てと実行 |
+| `src/review/prompts.ts` / `schema.ts` / `guardrails.ts` / `llm.ts` | プロンプト・出力スキーマ・安全側の補正・Claude API 呼び出し |
 
-## スケールさせるとき
+## 制約とスケール
 
-- **複数インスタンス**: 受付の重複排除は DB で担保済み。キューはプロセス内なので、`review_requests` を `FOR UPDATE SKIP LOCKED` で取り出すワーカー、または外部キュー（Supabase Queues / pgmq、Cloud Tasks 等）に置き換える。
-- **コスト**: 1依頼あたり 7 回の API 呼び出し（書き起こし1・チェッカー5・統合1）。`CLAUDE_EFFORT` を下げる、表現チェッカー等を Sonnet / Haiku に寄せる、`MAX_LAW_DOCUMENTS` や資料の範囲を絞る等で調整できる（`src/review/engine.ts` / `.env`）。プロンプトキャッシュの効き具合は `review_results.token_usage` の `cacheRead` で確認できる。
+- **1台で動かす前提**です。重複排除（Slack の再送対策）と審査キューはメモリ上にあります。複数台にする場合は、重複排除を共有ストア（Redis 等）に移してください。
+- 再起動すると、実行中・待機中の審査は失われます（停止時は実行中の審査を最大 3 分待ちます）。利用者はスレッドに「再審査」と書けばやり直せます。
+- `data/` はローカルファイルです。コンテナで動かす場合は永続ボリュームをマウントするか、ログを外部に送ってください。
+- 審査結果の検索・集計が必要になったら、`data/reviews.jsonl` を表計算や BI ツールに取り込むか、その時点でデータベースを追加してください。

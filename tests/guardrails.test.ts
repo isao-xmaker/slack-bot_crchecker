@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { applyGuardrails, computeOverallRisk } from '../src/review/guardrails.js';
-import { integrated, integratedFinding } from './helpers/fixtures.js';
+import { applyGuardrails, computeOverallRisk, type GuardrailContext } from '../src/review/guardrails.js';
+import { normalize, findKeywordHits } from '../src/review/precheck.js';
+import type { RuleConfig } from '../src/knowledge/clientConfig.js';
+import { reviewFinding, reviewResult } from './helpers/fixtures.js';
+
+const ctx = (o: Partial<GuardrailContext> = {}): GuardrailContext => ({
+  categoryKnown: true,
+  previousFindingCount: 0,
+  rules: [],
+  copyText: null,
+  ...o,
+});
+
+const rule = (o: Partial<RuleConfig> = {}): RuleConfig => ({
+  title: '最上級表現の禁止',
+  body: '根拠なく最上級表現を使わない',
+  type: 'prohibited_expression',
+  keywords: ['No.1', '最安値'],
+  severity: 'high',
+  media: null,
+  ...o,
+});
 
 describe('computeOverallRisk', () => {
   it('high が1つでもあれば high', () => {
@@ -21,8 +41,8 @@ describe('computeOverallRisk', () => {
 describe('applyGuardrails', () => {
   it('商材区分が不明なら、high 以外は判定保留にし不足情報に商材区分を加える', () => {
     const r = applyGuardrails(
-      integrated({ overall_risk: 'caution', findings: [integratedFinding({ risk: 'caution' })], requires_human_review: false }),
-      { categoryKnown: false },
+      reviewResult({ overall_risk: 'caution', findings: [reviewFinding({ risk: 'caution' })], requires_human_review: false }),
+      ctx({ categoryKnown: false }),
     );
     expect(r.overall_risk).toBe('pending');
     expect(r.missing_info[0]).toContain('商材区分');
@@ -30,16 +50,19 @@ describe('applyGuardrails', () => {
   });
 
   it('商材区分が不明でも high は high のまま', () => {
-    const r = applyGuardrails(integrated(), { categoryKnown: false });
-    expect(r.overall_risk).toBe('high');
+    expect(applyGuardrails(reviewResult(), ctx({ categoryKnown: false })).overall_risk).toBe('high');
+  });
+
+  it('AI が low と言っても high の指摘があれば総合は high', () => {
+    expect(applyGuardrails(reviewResult({ overall_risk: 'low' }), ctx()).overall_risk).toBe('high');
   });
 
   it('一般知識だけを根拠にした法的指摘には、その旨を明記し人の確認を必須にする', () => {
     const r = applyGuardrails(
-      integrated({
+      reviewResult({
         overall_risk: 'caution',
         findings: [
-          integratedFinding({
+          reviewFinding({
             risk: 'caution',
             requires_human_review: false,
             human_reviewer_roles: [],
@@ -48,7 +71,7 @@ describe('applyGuardrails', () => {
         ],
         requires_human_review: false,
       }),
-      { categoryKnown: true },
+      ctx(),
     );
     const f = r.findings[0]!;
     expect(f.reason).toContain('登録ナレッジでの裏付けなし');
@@ -59,16 +82,64 @@ describe('applyGuardrails', () => {
 
   it('指摘を重い順（high → pending → caution → low）に並べる', () => {
     const r = applyGuardrails(
-      integrated({
+      reviewResult({
         findings: [
-          integratedFinding({ risk: 'low', location: 'L' }),
-          integratedFinding({ risk: 'caution', location: 'C' }),
-          integratedFinding({ risk: 'high', location: 'H' }),
-          integratedFinding({ risk: 'pending', location: 'P' }),
+          reviewFinding({ risk: 'low', location: 'L' }),
+          reviewFinding({ risk: 'caution', location: 'C' }),
+          reviewFinding({ risk: 'high', location: 'H' }),
+          reviewFinding({ risk: 'pending', location: 'P' }),
         ],
       }),
-      { categoryKnown: true },
+      ctx(),
     );
     expect(r.findings.map((f) => f.location)).toEqual(['H', 'P', 'C', 'L']);
+  });
+
+  it('禁止表現のキーワードを AI が見落としたら、キーワード一致の指摘を追加する（画像内文字も対象）', () => {
+    const r = applyGuardrails(
+      reviewResult({
+        image_texts: [{ location: '画像1 中央', text: '満足度ＮＯ．１', prominence: 'large' }],
+        findings: [],
+        overall_risk: 'low',
+        requires_human_review: false,
+      }),
+      ctx({ rules: [rule(), rule({ type: 'required_annotation', title: '注釈', keywords: ['個人の感想'] })], copyText: '業界最安値' }),
+    );
+    expect(r.findings.map((f) => f.quoted_text).sort()).toEqual(['満足度ＮＯ．１', '業界最安値'].sort());
+    expect(r.findings.every((f) => f.issue_type === 'client_rule' && f.basis[0]!.layer === 'client_rule')).toBe(true);
+    expect(r.overall_risk).toBe('high');
+  });
+
+  it('AI がすでに指摘しているキーワードは重複して追加しない', () => {
+    const r = applyGuardrails(
+      reviewResult({ image_texts: [], findings: [reviewFinding({ quoted_text: '業界最安値', issue_type: 'client_rule' })] }),
+      ctx({ rules: [rule()], copyText: '業界最安値' }),
+    );
+    expect(r.findings).toHaveLength(1);
+  });
+
+  it('存在しない前回指摘番号は新規扱いにし、解消状況からも除く', () => {
+    const r = applyGuardrails(
+      reviewResult({
+        findings: [reviewFinding({ previous_ref: '#5', resolution_status: 'unresolved' }), reviewFinding({ previous_ref: '2', resolution_status: 'unresolved' })],
+        previous_findings_status: [
+          { ref: '#1', status: 'resolved', note: '' },
+          { ref: '#9', status: 'resolved', note: '' },
+        ],
+      }),
+      ctx({ previousFindingCount: 2 }),
+    );
+    expect(r.findings.map((f) => [f.previous_ref, f.resolution_status])).toEqual([
+      [null, 'new'],
+      ['#2', 'unresolved'],
+    ]);
+    expect(r.previous_findings_status.map((p) => p.ref)).toEqual(['#1']);
+  });
+});
+
+describe('findKeywordHits / normalize', () => {
+  it('全角・半角や大文字小文字の揺れを吸収する', () => {
+    expect(normalize('ＮＯ．１ ｶﾞｲﾄﾞ')).toBe(normalize('no.1ガイド'));
+    expect(findKeywordHits([rule()], [{ where: '本文コピー', text: 'ＮＯ．１獲得' }])).toHaveLength(1);
   });
 });

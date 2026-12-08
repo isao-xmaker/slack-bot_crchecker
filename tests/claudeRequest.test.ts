@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ClaudeLlmClient } from '../src/review/llm.js';
+import { UserFacingError } from '../src/util/errors.js';
 
 /** 実際に送られる HTTP リクエストを捕まえて、Claude API への送り方を確認する（外部には接続しない） */
 async function capture(): Promise<{ url: string; headers: Headers; body: Record<string, any> }> {
@@ -88,10 +89,10 @@ describe('ClaudeLlmClient の応答処理', () => {
     expect(res.model).toBe('model-x');
   });
 
-  it('拒否（refusal）はエラーにする', async () => {
-    await expect(client(() => sse('', 'refusal', 'model-x', { type: 'refusal', category: 'bio', explanation: null })).structured(call)).rejects.toThrow(
-      /拒否.*bio/,
-    );
+  it('拒否（refusal）は利用者に見せるエラーにする', async () => {
+    const p = client(() => sse('', 'refusal', 'model-x', { type: 'refusal', category: 'bio', explanation: null })).structured(call);
+    await expect(p).rejects.toThrow(/拒否.*bio/);
+    await expect(p).rejects.toBeInstanceOf(UserFacingError);
   });
 
   it('スキーマに合わない応答はエラーにする', async () => {
@@ -99,6 +100,8 @@ describe('ClaudeLlmClient の応答処理', () => {
   });
 
   it('上限で途中終了した応答は使わない', async () => {
-    await expect(client(() => sse('{"ok":', 'max_tokens')).structured(call)).rejects.toThrow('上限');
+    const p = client(() => sse('{"ok":', 'max_tokens')).structured(call);
+    await expect(p).rejects.toThrow('途中で終了');
+    await expect(p).rejects.toBeInstanceOf(UserFacingError);
   });
 });

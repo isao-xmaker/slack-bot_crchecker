@@ -31,16 +31,18 @@ const EnvSchema = z.object({
   /** 1回の審査に添付する法令・ガイドライン資料の上限 */
   MAX_LAW_DOCUMENTS: z.coerce.number().int().min(0).max(50).default(20),
 
-  SUPABASE_URL: z.url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
-  SUPABASE_STORAGE_BUCKET: z.string().min(1).default('review-assets'),
+  /** クライアント・チャンネル設定（channels.yml, clients/*.yml）の置き場所 */
+  CONFIG_DIR: z.string().min(1).default('config'),
+  /** 法令・ガイドライン（documents.json, files/）の置き場所 */
+  KNOWLEDGE_DIR: z.string().min(1).default('knowledge'),
+  /** 審査ログ・フィードバックログ（JSON Lines）の出力先 */
+  DATA_DIR: z.string().min(1).default('data'),
 
   REVIEW_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
   // Claude API の画像上限は 1枚 base64 で 10MB（元データで約 7.5MB）
   MAX_FILE_SIZE_MB: z.coerce.number().positive().max(7.5).default(7),
   // 1リクエストの画像が 20 枚を超えると解像度の上限が厳しくなるため 20 枚まで
   MAX_FILES_PER_REQUEST: z.coerce.number().int().min(1).max(20).default(10),
-  ASSET_RETENTION_DAYS: z.coerce.number().int().min(1).default(180),
   EXTERNAL_AI_SENDING_APPROVED: bool,
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });

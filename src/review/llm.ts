@@ -2,6 +2,7 @@ import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type { BetaContentBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import type { z } from 'zod';
+import { UserFacingError } from '../util/errors.js';
 
 export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -99,10 +100,10 @@ export class ClaudeLlmClient implements LlmClient {
 
     if (msg.stop_reason === 'refusal') {
       const d = msg.stop_details;
-      throw new Error(`AIが応答を拒否しました（${call.schemaName}${d?.category ? ` / ${d.category}` : ''}）`);
+      throw new UserFacingError(`AIが応答を拒否しました${d?.category ? `（${d.category}）` : ''}。素材の内容を確認し、続く場合は管理者に相談してください。`);
     }
     if (msg.stop_reason === 'max_tokens') {
-      throw new Error(`AI応答が上限に達して途中で終了しました（${call.schemaName}）`);
+      throw new UserFacingError('AIの応答が長すぎて途中で終了しました。画像の枚数を減らして再審査してください。');
     }
     const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
     let parsed: z.infer<S>;

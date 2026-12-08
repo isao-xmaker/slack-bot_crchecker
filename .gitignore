@@ -7,5 +7,10 @@ dist/
 coverage/
 .DS_Store
 tmp/
-# クライアントの実データを含む SQL（supabase/seed.local.sql など）
-*.local.sql
+# クライアント・チャンネル設定（クライアント情報を含む）。*.example.yml だけコミットする
+config/*.yml
+config/clients/*.yml
+!config/*.example.yml
+!config/clients/*.example.yml
+# 審査ログ・フィードバックログ（審査対象のコピーを含む）
+data/

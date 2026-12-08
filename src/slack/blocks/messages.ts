@@ -1,78 +1,52 @@
-import type { KnownBlock } from '@slack/types';
-import type { KnowledgeContext } from '../../review/types.js';
+import { CATEGORY_EXAMPLES } from '../../knowledge/categories.js';
 import { escapeMrkdwn as esc } from '../../util/text.js';
-import { IDS } from '../ids.js';
 import type { SlackMessage } from './result.js';
-
-export function describeTarget(k: Pick<KnowledgeContext, 'client' | 'product' | 'category'>, media: string | null): string {
-  return [
-    `クライアント：${k.client ? esc(k.client.name) : '未指定'}`,
-    `商品：${k.product ? esc(k.product.name) : '未指定'}`,
-    `商材区分：${k.category ? esc(k.category.name) : '未指定'}`,
-    `媒体：${media ? esc(media) : '未指定'}`,
-  ].join('｜');
-}
-
-export function ackMessage(params: {
-  target: string;
-  imageCount: number;
-  hasCopy: boolean;
-  revisionNo: number;
-  failures: string[];
-  stage: string;
-}): SlackMessage {
-  const title = params.revisionNo > 1 ? `🔁 修正版（第${params.revisionNo}版）の再審査を受け付けました` : '🔎 審査を受け付けました';
-  const blocks: KnownBlock[] = [
-    { type: 'section', text: { type: 'mrkdwn', text: `*${title}*\n${params.target}` } },
-    {
-      type: 'context',
-      elements: [
-        { type: 'mrkdwn', text: `画像 ${params.imageCount}枚｜コピー ${params.hasCopy ? 'あり' : 'なし'}｜状況：${esc(params.stage)}` },
-      ],
-    },
-  ];
-  if (params.failures.length > 0) {
-    blocks.push({
-      type: 'section',
-      text: { type: 'mrkdwn', text: `*取り込めなかったファイル*\n${params.failures.map((f) => `• ${esc(f)}`).join('\n')}` },
-    });
-  }
-  return { text: title, blocks };
-}
-
-export function needsInfoMessage(requestId: string, missing: string[]): SlackMessage {
-  return {
-    text: '審査に必要な情報が不足しています',
-    blocks: [
-      {
-        type: 'section',
-        text: {
-          type: 'mrkdwn',
-          text: `*審査に必要な情報が不足しています*\n${missing.map((m) => `• ${esc(m)}`).join('\n')}\n商材区分によって適用される基準が変わるため、推測では審査しません。`,
-        },
-      },
-      {
-        type: 'actions',
-        elements: [
-          {
-            type: 'button',
-            style: 'primary',
-            action_id: IDS.openRequestModal,
-            text: { type: 'plain_text', text: '情報を入力して審査' },
-            value: requestId,
-          },
-          {
-            type: 'button',
-            action_id: IDS.proceedWithoutCategory,
-            text: { type: 'plain_text', text: '不明のまま審査（判定保留あり）' },
-            value: requestId,
-          },
-        ],
-      },
-    ],
-  };
-}
 
 export function simpleMessage(text: string): SlackMessage {
   return { text, blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }] };
 }
+
+export function ackMessage(p: {
+  revisionNo: number;
+  target: string;
+  imageCount: number;
+  hasCopy: boolean;
+  /** 条件についての注意（商品が見つからない等） */
+  notes: string[];
+  failures: string[];
+  stage: string;
+}): SlackMessage {
+  const title = p.revisionNo > 1 ? `🔁 修正版（第${p.revisionNo}版）の再審査を受け付けました` : '🔎 審査を受け付けました';
+  const lines = [
+    `*${title}*`,
+    p.target,
+    `画像 ${p.imageCount}枚｜コピー ${p.hasCopy ? 'あり' : 'なし'}｜状況：${esc(p.stage)}`,
+    ...p.notes.map((n) => `⚠️ ${esc(n)}`),
+    ...(p.failures.length > 0 ? ['*取り込めなかったファイル*', ...p.failures.map((f) => `• ${esc(f)}`)] : []),
+  ];
+  return simpleMessage(lines.join('\n'));
+}
+
+export function askCategoryMessage(invalidValue: string | null): SlackMessage {
+  return simpleMessage(
+    [
+      invalidValue ? `⚠️ 「${esc(invalidValue)}」は商材区分として認識できませんでした。` : '*商材区分が分からないため、審査を保留しています*',
+      '商材区分によって適用される基準が変わるため、推測では審査しません。このスレッドに次のように返信してください。',
+      '> 区分：化粧品',
+      `区分の例：${CATEGORY_EXAMPLES}`,
+      '区分が不明なまま審査する場合は `区分：不明` と返信してください（区分で結論が変わる論点は「判定保留」になります）。',
+    ].join('\n'),
+  );
+}
+
+export const BLOCKED_MESSAGE =
+  '⛔ 外部AIサービスへの素材送信が、まだ社内規程・契約上の確認済みとして設定されていないため、審査を実行できません。管理者に `EXTERNAL_AI_SENDING_APPROVED` の設定を確認してください。';
+
+export const HELP_TEXT = [
+  '*薬事・景表チェック Bot の使い方*',
+  '• 画像とコピーを投稿し「薬事チェックお願いします」と書く（または Bot をメンション）',
+  '• 商材区分・商品を指定する場合は、本文に `区分：化粧品` `商品：○○` のように書く（チャンネルに既定値があれば省略可）',
+  '• 結果スレッドに修正版の画像やコピーを投稿 → 前回の指摘を踏まえて再審査',
+  '• 指摘ごとの「…」メニューから 妥当／過剰判定／修正案を採用 を記録できます（精度改善に使います）',
+  'AIの審査は一次審査・判断補助です。最終判断は権限を持つ担当者が行ってください。',
+].join('\n');

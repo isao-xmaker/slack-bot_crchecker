@@ -1,7 +1,10 @@
-import type { CheckerOutput, Finding, IntegratedFinding, IntegratedResult, Material } from '../../src/review/schema.js';
-import type { ContentPart, LlmCall, LlmClient, LlmResult } from '../../src/review/llm.js';
-import type { z } from 'zod';
+import { cpSync, mkdtempSync, renameSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import pino from 'pino';
+import type { z } from 'zod';
+import type { ContentPart, LlmCall, LlmClient, LlmResult } from '../../src/review/llm.js';
+import type { Finding, ReviewFinding, ReviewResult } from '../../src/review/schema.js';
 
 export const silentLogger = pino({ level: 'silent' });
 
@@ -24,16 +27,20 @@ export function finding(overrides: Partial<Finding> = {}): Finding {
   };
 }
 
-export function integratedFinding(overrides: Partial<IntegratedFinding> = {}): IntegratedFinding {
-  return { ...finding(), checkers: ['expression', 'legal'], previous_ref: null, resolution_status: 'new', ...overrides };
+export function reviewFinding(overrides: Partial<ReviewFinding> = {}): ReviewFinding {
+  return { ...finding(), previous_ref: null, resolution_status: 'new', ...overrides };
 }
 
-export function integrated(overrides: Partial<IntegratedResult> = {}): IntegratedResult {
+export function reviewResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
   return {
+    image_texts: [
+      { location: '画像1 上部', text: 'シミが消える！', prominence: 'large' },
+      { location: '画像1 右下', text: '※個人の感想です', prominence: 'tiny' },
+    ],
+    overall_impression: 'シミが消える化粧品という印象',
+    findings: [reviewFinding()],
     overall_risk: 'high',
     summary: '承認効能を超える表現があります。',
-    overall_impression: 'シミが消える化粧品という印象',
-    findings: [integratedFinding()],
     previous_findings_status: [],
     revision_summary: null,
     missing_info: [],
@@ -42,36 +49,10 @@ export function integrated(overrides: Partial<IntegratedResult> = {}): Integrate
   };
 }
 
-export const material: Material = {
-  assets: [
-    {
-      label: '画像1: banner.png',
-      texts: [
-        { position: '上部', role: 'headline', text: 'シミが消える！', prominence: 'large' },
-        { position: '右下', role: 'annotation', text: '※個人の感想です', prominence: 'tiny' },
-      ],
-      visual_elements: ['女性の顔のアップ', 'ビフォーアフター風の左右比較'],
-      overall_description: '美容液のバナー',
-    },
-  ],
-  ad_copy_summary: 'シミが消える美容液',
-  inferred_main_claims: ['シミが消える'],
-};
-
-export const checkerOutput: CheckerOutput = { observations: '所見', findings: [finding()], missing_info: [] };
-
 /** スキーマ名ごとに応答を返すモック LLM。呼び出し内容を記録する */
 export class MockLlm implements LlmClient {
   calls: LlmCall<z.ZodType>[] = [];
-  constructor(
-    private readonly responses: Record<string, unknown | ((call: LlmCall<z.ZodType>) => unknown)>,
-    /** 呼び出し名ごとに応答モデルを差し替える（フォールバックの再現用） */
-    private readonly models: Record<string, string> = {},
-  ) {}
-
-  private servedModel(name: string): string {
-    return this.models[name] ?? 'model-x';
-  }
+  constructor(private readonly responses: Record<string, unknown | ((call: LlmCall<z.ZodType>) => unknown)>) {}
 
   async structured<S extends z.ZodType>(call: LlmCall<S>): Promise<LlmResult<z.infer<S>>> {
     this.calls.push(call as unknown as LlmCall<z.ZodType>);
@@ -81,14 +62,24 @@ export class MockLlm implements LlmClient {
     if (value instanceof Error) throw value;
     // スキーマに合致するかも検証する（モックの取り違え防止）
     const parsed = call.schema.parse(value) as z.infer<S>;
-    return { parsed, usage: { input: 10, output: 5, total: 15, cacheRead: 0, cacheWrite: 0 }, model: this.servedModel(call.schemaName) };
+    return { parsed, usage: { input: 10, output: 5, total: 15, cacheRead: 0, cacheWrite: 0 }, model: 'model-x' };
   }
 }
 
-export function hasImage(content: ContentPart[]): boolean {
-  return content.some((c) => c.type === 'image');
+export function textOf(content: ContentPart[]): string {
+  return content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
 }
 
-export function documentIds(content: ContentPart[]): string[] {
-  return content.flatMap((c) => (c.type === 'document' ? [c.fileId] : []));
+/**
+ * リポジトリの config/*.example.yml を一時ディレクトリにコピーし、実ファイル名（channels.yml 等）にして返す。
+ * 設定例がそのまま読み込めることの確認と、テスト用の設定を兼ねる。
+ */
+export function exampleConfigDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'crcheck-config-'));
+  cpSync('config', dir, { recursive: true });
+  renameSync(join(dir, 'channels.example.yml'), join(dir, 'channels.yml'));
+  renameSync(join(dir, 'clients', 'sample.example.yml'), join(dir, 'clients', 'sample.yml'));
+  return dir;
 }
+
+export const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3, 4]);

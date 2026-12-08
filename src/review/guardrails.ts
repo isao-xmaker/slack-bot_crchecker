@@ -1,5 +1,6 @@
-import type { Risk } from './schema.js';
-import type { IntegratedResult } from './schema.js';
+import type { RuleConfig } from '../knowledge/clientConfig.js';
+import { findKeywordHits, normalize } from './precheck.js';
+import type { ReviewFinding, ReviewResult, Risk } from './schema.js';
 
 const SEVERITY: Record<Exclude<Risk, 'pending'>, number> = { low: 0, caution: 1, high: 2 };
 
@@ -20,16 +21,25 @@ export function computeOverallRisk(findingRisks: Risk[], modelOverall: Risk): Ri
 
 export interface GuardrailContext {
   categoryKnown: boolean;
+  /** 再審査時の前回指摘の件数（#1〜#n）。初回は 0 */
+  previousFindingCount: number;
+  /** クライアント独自ルール（禁止表現のキーワード検出に使う） */
+  rules: RuleConfig[];
+  copyText: string | null;
 }
 
 /**
- * AI の統合結果に対して、運用上必ず守るべきルールを適用する。
+ * AI の審査結果に対して、運用上必ず守るべきルールを適用する。
+ * - 禁止表現のキーワードがあるのに AI が指摘していなければ、指摘を追加する
  * - 商材区分が不明なら推測で審査しない → 総合は判定保留（high は残す）
  * - 根拠が一般知識だけの指摘は、その旨を明記して人の確認を必須にする
  * - high / pending / 法的論点があれば人の確認を必須にする
+ * - 再審査で存在しない前回指摘番号を返した場合は新規扱いにする
  */
-export function applyGuardrails(result: IntegratedResult, ctx: GuardrailContext): IntegratedResult {
-  const findings = result.findings.map((f) => {
+export function applyGuardrails(raw: ReviewResult, ctx: GuardrailContext): ReviewResult {
+  const result = sanitizePreviousRefs(raw, ctx.previousFindingCount);
+  const withKeywords = [...result.findings, ...missedProhibitedExpressions(result, ctx)];
+  const findings = withKeywords.map((f) => {
     const onlyGeneral = f.basis.length === 0 || f.basis.every((b) => b.layer === 'general_knowledge');
     const needsHuman =
       f.requires_human_review || f.risk === 'high' || f.risk === 'pending' || (f.legal_or_operational === 'legal' && onlyGeneral);
@@ -75,4 +85,64 @@ const ORDER: Record<Risk, number> = { high: 0, pending: 1, caution: 2, low: 3 };
 
 export function sortFindings<T extends { risk: Risk; scope: string }>(findings: T[]): T[] {
   return [...findings].sort((a, b) => ORDER[a.risk] - ORDER[b.risk] || (a.scope === b.scope ? 0 : a.scope === 'overall' ? 1 : -1));
+}
+
+/** 前回指摘の番号は #1〜#n だけを有効にする */
+function sanitizePreviousRefs(result: ReviewResult, count: number): ReviewResult {
+  const valid = (ref: string | null) => {
+    const m = ref ? /^#?(\d+)$/.exec(ref.trim()) : null;
+    return m && Number(m[1]) >= 1 && Number(m[1]) <= count ? `#${Number(m[1])}` : null;
+  };
+  return {
+    ...result,
+    findings: result.findings.map((f) => {
+      if (!f.previous_ref) return f;
+      const ref = valid(f.previous_ref);
+      return ref ? { ...f, previous_ref: ref } : { ...f, previous_ref: null, resolution_status: 'new' as const };
+    }),
+    previous_findings_status: result.previous_findings_status.flatMap((p) => {
+      const ref = valid(p.ref);
+      return ref ? [{ ...p, ref }] : [];
+    }),
+  };
+}
+
+const SEVERITY_TO_RISK: Record<RuleConfig['severity'], Risk> = { high: 'high', caution: 'caution', info: 'low' };
+
+/**
+ * 禁止表現（type=prohibited_expression）のキーワードがコピーや画像内文字にあるのに、
+ * AI の指摘に含まれていない場合は、キーワード一致による指摘を追加する。
+ * 必須注釈などのキーワードは「確認のきっかけ」なので、ここでは扱わない（プロンプトのヒントのみ）。
+ */
+function missedProhibitedExpressions(result: ReviewResult, ctx: GuardrailContext): ReviewFinding[] {
+  const sources = [
+    ...(ctx.copyText ? [{ where: '本文コピー', text: ctx.copyText }] : []),
+    ...result.image_texts.map((t) => ({ where: t.location, text: t.text })),
+  ];
+  const prohibited = ctx.rules.filter((r) => r.type === 'prohibited_expression');
+  const covered = normalize(result.findings.map((f) => `${f.quoted_text ?? ''} ${f.reason} ${f.basis.map((b) => b.source).join(' ')}`).join(' '));
+  const added = new Set<string>();
+  const out: ReviewFinding[] = [];
+  for (const hit of findKeywordHits(prohibited, sources)) {
+    if (covered.includes(normalize(hit.keyword)) || added.has(hit.keyword)) continue;
+    added.add(hit.keyword);
+    out.push({
+      scope: 'expression',
+      location: hit.where,
+      quoted_text: hit.text,
+      issue_type: 'client_rule',
+      legal_or_operational: 'operational',
+      risk: SEVERITY_TO_RISK[hit.rule.severity],
+      reason: `クライアント独自ルール「${hit.rule.title}」の禁止キーワード「${hit.keyword}」が含まれています（キーワード一致による自動検出。文脈上問題がないかを確認してください）。`,
+      consumer_impression: null,
+      basis: [{ source: hit.rule.title, citation: null, layer: 'client_rule' }],
+      missing_info: [],
+      suggestions: [],
+      requires_human_review: true,
+      human_reviewer_roles: ['クライアント担当'],
+      previous_ref: null,
+      resolution_status: 'new',
+    });
+  }
+  return out;
 }

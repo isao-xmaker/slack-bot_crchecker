@@ -1,0 +1,73 @@
+import type { WebClient } from '@slack/web-api';
+import type { SlackFileMeta } from './fileValidation.js';
+import type { SlackApi } from './handler.js';
+import type { SlackMessage } from './blocks/result.js';
+import type { ThreadMessage } from './thread.js';
+
+/** SlackApi の本番実装（Bolt の app.client を使う） */
+export class WebClientSlackApi implements SlackApi {
+  constructor(private readonly client: WebClient) {}
+
+  async replies(channel: string, threadTs: string): Promise<ThreadMessage[]> {
+    const out: ThreadMessage[] = [];
+    let cursor: string | undefined;
+    // 長いスレッドでも前回結果を拾えるよう、ページをたどる（上限を設けて暴走を防ぐ）
+    for (let page = 0; page < 10; page++) {
+      const res = await this.client.conversations.replies({ channel, ts: threadTs, limit: 200, ...(cursor ? { cursor } : {}) });
+      for (const m of res.messages ?? []) {
+        if (!m.ts) continue;
+        out.push({
+          ts: m.ts,
+          user: m.user,
+          botId: m.bot_id,
+          text: m.text ?? '',
+          files: (m.files ?? []).map(toFileMeta),
+          blocks: m.blocks as unknown[] | undefined,
+        });
+      }
+      cursor = res.response_metadata?.next_cursor || undefined;
+      if (!res.has_more || !cursor) break;
+    }
+    return out;
+  }
+
+  async post(channel: string, msg: SlackMessage, threadTs?: string) {
+    const res = await this.client.chat.postMessage({
+      channel,
+      text: msg.text,
+      blocks: msg.blocks,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+    return res.ts;
+  }
+
+  async update(channel: string, ts: string, msg: SlackMessage) {
+    await this.client.chat.update({ channel, ts, text: msg.text, blocks: msg.blocks });
+  }
+
+  async ephemeral(channel: string, user: string, text: string, threadTs?: string) {
+    await this.client.chat.postEphemeral({ channel, user, text, ...(threadTs ? { thread_ts: threadTs } : {}) });
+  }
+}
+
+export function toFileMeta(f: {
+  id?: string | undefined;
+  name?: string | null | undefined;
+  mimetype?: string | null | undefined;
+  filetype?: string | null | undefined;
+  size?: number | null | undefined;
+  url_private_download?: string | null | undefined;
+  url_private?: string | null | undefined;
+}): SlackFileMeta {
+  return {
+    id: f.id ?? '',
+    name: f.name ?? undefined,
+    mimetype: f.mimetype ?? undefined,
+    filetype: f.filetype ?? undefined,
+    size: f.size ?? undefined,
+    url_private_download: f.url_private_download ?? undefined,
+    url_private: f.url_private ?? undefined,
+  };
+}

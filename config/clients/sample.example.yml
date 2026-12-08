@@ -1,0 +1,63 @@
+# クライアント設定の例（このファイルをコピーして config/clients/<id>.yml を作る）
+#   cp config/clients/sample.example.yml config/clients/sample.yml
+# クライアントの情報を含むため、*.example.yml 以外はコミットされない（.gitignore 済み）。
+# Bot は審査のたびにこのファイルを読み直すので、編集は再起動なしで反映される。
+
+id: sample                 # 英数字・ハイフン・アンダースコア。channels.yml の client に書く
+name: サンプル化粧品株式会社
+
+# 商品情報（[product_info]）。審査で「訴求してよい範囲」の判断に使う
+products:
+  - name: ホワイトセラム                # 依頼文の「商品：○○」と突き合わせる名前
+    official_name: 薬用ホワイトセラムEX
+    category: 医薬部外品                 # 商材区分（コードでも日本語名でも可）
+    regulatory_info:                     # 承認・届出など（自由記述）
+      承認区分: 医薬部外品（薬用化粧品）
+      承認番号: 000000000000
+      有効成分: トラネキサム酸
+    approved_claims:                     # 訴求してよい範囲（承認効能など、確認済みのもの）
+      - メラニンの生成を抑え、シミ・そばかすを防ぐ
+      - 肌荒れを防ぐ
+    prohibited_claims:                   # クライアントと合意した訴求不可の表現
+      - シミが消える
+      - 美白（効能の範囲を明示しない単独使用）
+    evidence:                            # エビデンス資料（誰に・どの条件で・何を裏付けたか）
+      - title: 使用感アンケート（2026年3月）
+        scope: 30〜50代女性100名、4週間使用後の主観評価。効果効能の裏付けではない
+        summary: 「肌がうるおった」と回答 87%
+        valid_to: 2027-03-31
+    notes: 価格表示は税込で統一
+    verified_by: 薬事担当 山田
+    verified_at: 2026-11-01
+
+# クライアント独自ルール（[client_rule]）。法令ではない社内・クライアント基準
+#   type: prohibited_expression（禁止表現）/ recommended_expression（推奨表現）/ required_annotation（必須注釈）
+#         notation（表記ルール）/ media_rule（媒体ルール）/ agreed_decision（合意済みの運用判断）/ other
+#   severity: high / caution / info
+#   keywords: 文字列一致で事前検出するキーワード（任意）。
+#             prohibited_expression のキーワードは、AI が見落としても Bot が自動で指摘に追加する
+rules:
+  - title: 最上級表現の禁止
+    type: prohibited_expression
+    body: 「No.1」「最高」「最安値」等の最上級表現は、調査会社・調査期間を明記した根拠がない限り使用しない
+    keywords: [No.1, ナンバーワン, 最高, 最安値, 日本一]
+    severity: high
+  - title: 個人の感想の注釈
+    type: required_annotation
+    body: 体験談・使用者の声を掲載する場合は「※個人の感想です。効果効能を保証するものではありません」を本文と同程度の大きさで併記する
+    keywords: [個人の感想]
+    severity: caution
+  - title: Meta広告のビフォーアフター
+    type: media_rule
+    body: Meta 広告ではビフォーアフター画像を使用しない
+    media: Meta
+    severity: high
+
+# 過去の表現事例（[case]）。参考情報（現在も適法とは限らない）
+cases:
+  - outcome: revised
+    before: シミが消える美容液
+    after: メラニンの生成を抑え、シミ・そばかすを防ぐ薬用美容液
+    reason: 医薬部外品の承認効能の範囲を超えるため
+    media: Meta
+    decided_at: 2026-09-15

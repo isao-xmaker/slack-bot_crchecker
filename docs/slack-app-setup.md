@@ -11,9 +11,8 @@
 
 ### HTTP モード（本番）
 
-`slack/manifest.yml` の `socket_mode_enabled: false` とし、以下3か所に `https://<host>/slack/events` を設定します。
+`slack/manifest.yml` の `socket_mode_enabled: false` とし、以下2か所に `https://<host>/slack/events` を設定します。
 
-- `features.slash_commands[].url`
 - `settings.event_subscriptions.request_url`
 - `settings.interactivity.request_url`
 
@@ -21,14 +20,13 @@
 
 ## 権限（Bot Token Scopes）
 
-MVP で実装している機能に必要な最小限です。
+実装している機能に必要な最小限です。
 
 | スコープ | 用途 | 使っている箇所 |
 |---|---|---|
-| `channels:history` | 公開チャンネルの投稿（審査依頼・修正版）を受け取る | `message.channels` イベント |
-| `groups:history` | 非公開チャンネルの投稿を受け取る | `message.groups` イベント |
+| `channels:history` | 公開チャンネルの投稿（審査依頼・修正版）を受け取り、スレッドを読む（前回結果・素材） | `message.channels` イベント、`conversations.replies` |
+| `groups:history` | 非公開チャンネルで同上 | `message.groups` イベント、`conversations.replies` |
 | `chat:write` | スレッドへの結果返信、受付メッセージの進捗更新、エフェメラル通知 | `chat.postMessage` / `chat.update` / `chat.postEphemeral` |
-| `commands` | `/check-creative` | スラッシュコマンド |
 | `files:read` | 添付画像の取得 | `url_private_download` の取得 |
 
 ### 付けていない権限と理由
@@ -36,7 +34,8 @@ MVP で実装している機能に必要な最小限です。
 | スコープ | 理由 |
 |---|---|
 | `app_mentions:read` | メンションは `message` イベントの本文（`<@BOT>`）で判定するため不要。両方購読すると二重に発火する |
-| `files:write` | 画像をスレッドに再アップロードしない。モーダル依頼時は親メッセージにファイル名ではなく対象情報を表示 |
+| `files:write` | 画像をスレッドに再アップロードしない |
+| `commands` | スラッシュコマンドは使わない（依頼はメッセージ、設定は `config/` の YAML）。簡単版への移行で削除 |
 | `users:read` / `channels:read` | ユーザー名・チャンネル名は `<@U...>` 表記で足りる |
 | `reactions:write` | 進捗は受付メッセージの更新で表示 |
 | `im:history` 等 | DM での依頼は受け付けない（審査履歴をチャンネルで共有するため） |
@@ -47,25 +46,22 @@ DM 対応・リアクションでの進捗表示などを加える場合は、�
 
 | 種類 | 名前 | 処理 |
 |---|---|---|
-| Event | `message.channels` / `message.groups` | 新規依頼・再審査の受付（`src/slack/listeners/message.ts`） |
-| Command | `/check-creative` | 依頼モーダル、`help`、`pending`（`src/slack/listeners/command.ts`） |
-| View | `review_request_modal` | 依頼モーダル送信 |
-| View | `review_feedback_modal` | コメント・見逃し報告 |
-| Action | `finding_feedback` | 指摘ごとのフィードバック（オーバーフローメニュー） |
-| Action | `report_missed` | 見逃し・コメント報告モーダルを開く |
-| Action | `open_request_modal` / `proceed_without_category` | 不足情報の入力 / 区分不明のまま審査 |
-| Action | `feedback_approve` / `feedback_reject` | 責任者の承認・却下 |
+| Event | `message.channels` / `message.groups` | 新規依頼・区分の後追い指定・再審査の受付（`src/slack/listeners.ts` → `handler.ts`） |
+| Action | `finding_feedback` | 指摘ごとのフィードバック（オーバーフローメニュー → `data/feedback.jsonl`） |
 
 ## 受付ルール
 
 | 投稿 | 動作 |
 |---|---|
-| トップレベル投稿にトリガー語（`SLACK_TRIGGER_KEYWORDS`）またはメンション | 新規審査（その投稿のスレッドで返信） |
-| 審査済みスレッドに画像を投稿／「再審査」「修正版」を含む投稿／メンション | 再審査（前回の条件を引き継ぐ。コピーだけの修正なら前回画像を再利用） |
-| 審査済みスレッドでの雑談 | 無視 |
-| `channel_bindings.auto_review_enabled=false` のチャンネルでのトリガー語 | 無視（メンション・コマンドは受け付ける） |
+| トップレベル投稿にトリガー語（`SLACK_TRIGGER_KEYWORDS`）またはメンション | 新規審査（その投稿のスレッドで返信）。区分が分からなければ聞き返す |
+| Bot をメンションして「使い方」「ヘルプ」 | 使い方を返す |
+| Bot が関わっていないスレッドでトリガー語・メンション | スレッドの親投稿と今回の投稿の画像・コピーで審査（他の返信は使わない） |
+| Bot が関わったスレッドに `区分：` / `商品：` | 条件を指定して審査（聞き返しへの回答） |
+| Bot が関わったスレッドに画像／「再審査」「修正版」「再チェック」を含む投稿／メンション | 再審査（前回結果を渡す。コピーだけの修正なら前回画像を再利用） |
+| Bot が関わったスレッドでの雑談・Bot が関わっていないスレッドの返信 | 無視（画像や再審査の語がない返信はスレッドも読まない） |
+| `SLACK_REVIEW_CHANNEL_IDS` 以外のチャンネル | 無視（空なら Bot が参加している全チャンネル） |
 | Bot の投稿、編集・削除イベント | 無視 |
 
 ## 対応ファイル
 
-PNG / JPEG / WebP / GIF（実バイトのシグネチャで判定）。上限は `MAX_FILE_SIZE_MB`（既定 7MB、Claude API の画像上限に合わせて 7.5MB まで）、`MAX_FILES_PER_REQUEST`（既定 10 枚、20 枚まで）。動画・PDF・LP は Phase 2。
+PNG / JPEG / WebP / GIF（実バイトのシグネチャで判定）。上限は `MAX_FILE_SIZE_MB`（既定 7MB、Claude API の画像上限に合わせて 7.5MB まで）、`MAX_FILES_PER_REQUEST`（既定 10 枚、20 枚まで）。動画・PDF・LP は Phase 2。画像は保存せず、審査のたびに Slack から取得します。

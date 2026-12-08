@@ -1,6 +1,6 @@
-import type { RiskLevel } from '../../db/types.js';
+import type { Risk } from '../../review/schema.js';
 
-export const RISK_LABEL: Record<RiskLevel, { emoji: string; label: string }> = {
+export const RISK_LABEL: Record<Risk, { emoji: string; label: string }> = {
   high: { emoji: '🔴', label: '高リスク' },
   caution: { emoji: '🟡', label: '要確認' },
   low: { emoji: '🟢', label: '低リスク' },
@@ -32,13 +32,12 @@ export const RESOLUTION_LABEL: Record<string, string> = {
   resolved: '✅ 解消',
 };
 
-export const VERDICT_LABEL: Record<string, string> = {
+export const VERDICT_LABEL = {
   valid: '妥当',
   over_detection: '過剰判定',
-  missed: '見逃し',
-  suggestion_adopted: '修正案採用',
-  other: 'その他',
-};
+  suggestion_adopted: '修正案を採用',
+} as const;
+export type Verdict = keyof typeof VERDICT_LABEL;
 
 export const DISCLAIMER =
   '⚠️ AIによる一次審査（判断補助）です。「低リスク」は適法性を保証するものではありません。最終判断は権限を持つ担当者が行ってください。';

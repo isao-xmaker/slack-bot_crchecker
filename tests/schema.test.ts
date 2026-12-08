@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
-import { CheckerOutputSchema, IntegratedResultSchema, MaterialSchema } from '../src/review/schema.js';
+import { ReviewResultSchema } from '../src/review/schema.js';
+import { reviewResult } from './helpers/fixtures.js';
 
 /** Claude の構造化出力（output_config.format）に変換でき、出力の形が一定になることを確認 */
 function walk(node: unknown, visit: (o: Record<string, unknown>) => void) {
@@ -11,13 +12,9 @@ function walk(node: unknown, visit: (o: Record<string, unknown>) => void) {
   }
 }
 
-describe.each([
-  ['material_transcription', MaterialSchema],
-  ['checker', CheckerOutputSchema],
-  ['integrated_review', IntegratedResultSchema],
-])('%s schema', (_name, schema) => {
+describe('ReviewResultSchema', () => {
   it('JSON Schema に変換でき、全オブジェクトで required = 全プロパティ / additionalProperties=false', () => {
-    const fmt = betaZodOutputFormat(schema);
+    const fmt = betaZodOutputFormat(ReviewResultSchema);
     expect(fmt.type).toBe('json_schema');
     let objects = 0;
     walk(fmt.schema, (o) => {
@@ -27,11 +24,16 @@ describe.each([
         expect([...(o.required as string[])].sort()).toEqual(Object.keys(o.properties as object).sort());
       }
     });
-    expect(objects).toBeGreaterThan(0);
+    expect(objects).toBeGreaterThan(3);
   });
 
-  it('変換後のスキーマで応答を解析できる', () => {
-    const fmt = betaZodOutputFormat(schema);
-    expect(typeof fmt.parse).toBe('function');
+  it('画像内文字の書き起こしを判断より先に出力させる（項目の順序）', () => {
+    const keys = Object.keys(ReviewResultSchema.shape);
+    expect(keys.indexOf('image_texts')).toBeLessThan(keys.indexOf('findings'));
+    expect(keys.indexOf('findings')).toBeLessThan(keys.indexOf('overall_risk'));
+  });
+
+  it('テスト用の応答がスキーマに合う', () => {
+    expect(() => ReviewResultSchema.parse(reviewResult())).not.toThrow();
   });
 });
