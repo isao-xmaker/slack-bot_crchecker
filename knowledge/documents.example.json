@@ -1,0 +1,38 @@
+[
+  {
+    "key": "yakkiho-tekisei-kokoku-kijun",
+    "path": "files/医薬品等適正広告基準.pdf",
+    "doc_type": "notice",
+    "title": "医薬品等適正広告基準（及び解説・留意事項）",
+    "issuer": "厚生労働省",
+    "source_url": "https://www.mhlw.go.jp/",
+    "published_at": null,
+    "effective_from": null,
+    "status": "active",
+    "applies_to_categories": ["cosmetics", "quasi_drug", "otc_drug", "medical_device"],
+    "notes": "公式サイトから最新版を取得し、公開日・適用開始日を記入すること"
+  },
+  {
+    "key": "keihyoho-uchikeshi",
+    "path": "files/打消し表示に関する表示方法及び表示内容に関する留意点.pdf",
+    "doc_type": "guideline",
+    "title": "打消し表示に関する表示方法及び表示内容に関する留意点",
+    "issuer": "消費者庁",
+    "source_url": "https://www.caa.go.jp/",
+    "published_at": null,
+    "effective_from": null,
+    "status": "active",
+    "applies_to_categories": [],
+    "notes": "applies_to_categories が空 = 全商材"
+  },
+  {
+    "key": "old-guideline-example",
+    "path": "files/旧版ガイドライン.pdf",
+    "doc_type": "guideline",
+    "title": "（例）改正前の旧版ガイドライン",
+    "issuer": "消費者庁",
+    "status": "superseded",
+    "applies_to_categories": [],
+    "notes": "superseded にすると Vector Store から外れ、審査で参照されなくなる"
+  }
+]

@@ -1,0 +1,36 @@
+# Slack App マニフェスト（https://api.slack.com/apps → Create New App → From a manifest）
+# 権限は MVP に必要な最小限。LP 取得・動画対応などを追加する際に見直す。
+display_information:
+  name: 薬事・景表チェック
+  description: 広告クリエイティブの薬機法・景品表示法 一次審査（判断補助）
+  background_color: "#1f2937"
+features:
+  bot_user:
+    display_name: yakuji-check
+    always_online: true
+  slash_commands:
+    - command: /check-creative
+      description: 広告クリエイティブの薬事・景表チェックを依頼
+      usage_hint: "[help | pending]"
+      should_escape: false
+      # HTTP モードの場合のみ: url: https://<your-host>/slack/events
+oauth_config:
+  scopes:
+    bot:
+      - channels:history   # 公開チャンネルの投稿（審査依頼）を受け取る
+      - groups:history     # 非公開チャンネルの投稿（審査依頼）を受け取る
+      - chat:write         # スレッドへの結果返信・進捗更新・エフェメラル通知
+      - commands           # /check-creative
+      - files:read         # 添付画像の取得
+settings:
+  event_subscriptions:
+    # HTTP モードの場合のみ: request_url: https://<your-host>/slack/events
+    bot_events:
+      - message.channels
+      - message.groups
+  interactivity:
+    is_enabled: true
+    # HTTP モードの場合のみ: request_url: https://<your-host>/slack/events
+  org_deploy_enabled: false
+  socket_mode_enabled: true   # HTTP モードで運用する場合は false
+  token_rotation_enabled: false

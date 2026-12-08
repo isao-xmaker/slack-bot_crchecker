@@ -1,0 +1,36 @@
+{
+  "name": "creative-compliance-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "薬機法・景表法クリエイティブ審査 Slack Bot（一次審査・判断補助）",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "knowledge:sync": "tsx --env-file=.env scripts/sync-knowledge.ts"
+  },
+  "dependencies": {
+    "@slack/bolt": "^5.2.0",
+    "@slack/types": "^3.3.1",
+    "@slack/web-api": "^8.6.0",
+    "@supabase/supabase-js": "^2.120.0",
+    "openai": "^7.71.0",
+    "p-limit": "^7.3.3",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "pino-pretty": "^13.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
