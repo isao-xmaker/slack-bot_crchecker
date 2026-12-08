@@ -292,6 +292,8 @@ Bot を起動し直すと、現行の資料が Claude の Files API に自動で
 
 例: 社内サーバーや VM（systemd / pm2 で常駐）、Render・Railway・Fly.io などのコンテナサービス（ボリューム付き）。
 
+**Render を使う場合は [deploy-render.md](deploy-render.md) の手順に従ってください**（設定ファイル `render.yaml` を用意してあります。以下の 9-2〜9-3 は不要です）。
+
 ### 9-2. 接続方式を決める
 
 | 方式 | 向いている場合 | 必要なこと |

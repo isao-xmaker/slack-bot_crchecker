@@ -75,7 +75,7 @@ npm install
 npm run dev
 ```
 
-本番は `npm run build` → `npm start`（HTTP モードの場合は `SLACK_SOCKET_MODE=false` とし、`/slack/events` を公開。ヘルスチェックは `/healthz`）。
+本番は `npm run build` → `npm start`。Render で動かす場合は [docs/deploy-render.md](docs/deploy-render.md)（HTTP モードの場合は `SLACK_SOCKET_MODE=false` とし、`/slack/events` を公開。ヘルスチェックは `/healthz`）。
 
 > `EXTERNAL_AI_SENDING_APPROVED` は既定で `false` です。未公開クリエイティブやクライアント情報を外部AIへ送ることが契約・社内規程上問題ないと確認できるまで、審査依頼には「実行できません」と返します。
 
@@ -124,6 +124,7 @@ docs/          設計書
 ## ドキュメント
 
 - [導入手順書](docs/getting-started.md)
+- [Render で動かす](docs/deploy-render.md)
 - [アーキテクチャ](docs/architecture.md)
 - [Slack App の設定と権限](docs/slack-app-setup.md)
 - [審査エンジン](docs/review-engine.md)

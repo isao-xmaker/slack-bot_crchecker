@@ -40,6 +40,17 @@ describe('loadConfig', () => {
     expect(cfg.channels.C0123456789).toMatchObject({ client: 'sample', product: 'ホワイトセラム', media: 'Meta' });
   });
 
+  it('フォルダを作れない置き場所向けに config/client-<id>.yml も読む（Render の Secret Files）', () => {
+    const dir = exampleConfigDir();
+    writeFileSync(join(dir, 'client-flat.yml'), 'id: flat\nname: フラット社\n');
+    writeFileSync(join(dir, 'client-x.example.yml'), 'id: ex\nname: 例\n');
+    writeFileSync(join(dir, 'channels.yml'), 'channels:\n  C9:\n    client: flat\n');
+    const cfg = loadConfig(dir);
+    expect(cfg.clients.get('flat')?.name).toBe('フラット社');
+    expect(cfg.clients.has('ex')).toBe(false);
+    expect(cfg.clients.has('sample')).toBe(true);
+  });
+
   it('*.example.yml はクライアントとして読み込まない', () => {
     expect(loadConfig('config').clients.size).toBe(0);
   });

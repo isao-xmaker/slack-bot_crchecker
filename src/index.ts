@@ -94,12 +94,15 @@ async function main() {
     logger.warn('EXTERNAL_AI_SENDING_APPROVED=false のため、審査依頼には「実行できません」と返します');
   }
 
+  let stopping = false;
   const shutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
     logger.info({ signal, pendingReviews: handler.pending }, 'shutting down');
     appToken?.stop();
     await app.stop().catch(() => undefined);
-    // 実行中の審査が終わるまで最大 3 分待つ（途中で止まった依頼は、利用者が「再審査」と書けばやり直せる）
-    await Promise.race([handler.idle(), new Promise((r) => setTimeout(r, 180_000))]);
+    // 実行中の審査を SHUTDOWN_GRACE_SECONDS まで待ち、終わらなかったものは「中断」と知らせてから終了する
+    await handler.shutdown(env.SHUTDOWN_GRACE_SECONDS * 1000);
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

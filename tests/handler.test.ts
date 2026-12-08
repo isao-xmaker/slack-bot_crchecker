@@ -212,4 +212,17 @@ describe('ReviewHandler', () => {
     expect(JSON.stringify(t.slack.posts)).toContain('最安値');
     expect((t.reviewLog[0]!.findings as unknown[]).length).toBe(2);
   });
+
+  it('停止時に終わらなかった審査（待機中を含む）は、受付メッセージを「中断」に書き換える', async () => {
+    const t = setup({ llm: new MockLlm({}) });
+    // 終わらない AI 呼び出しを再現する
+    (t.llm as unknown as { structured: () => Promise<never> }).structured = () => new Promise<never>(() => undefined);
+    await t.handler.handleMessage(t.slack.userMessage({ text: '薬事チェック', files: [image()] }));
+    await t.handler.handleMessage(t.slack.userMessage({ text: '薬事チェック', files: [image('b.png')] })); // 同時実行数1なので待機
+    await new Promise((r) => setTimeout(r, 20));
+    await t.handler.shutdown(10);
+    const interrupted = t.slack.updates.filter((u) => u.msg.text.includes('中断'));
+    expect(interrupted).toHaveLength(2);
+    expect(interrupted[0]!.msg.text).toContain('再審査');
+  });
 });

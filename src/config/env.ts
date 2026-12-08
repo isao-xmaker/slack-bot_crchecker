@@ -43,6 +43,8 @@ const EnvSchema = z.object({
   DATA_DIR: z.string().min(1).default('data'),
 
   REVIEW_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+  /** 停止の合図（SIGTERM）から、実行中の審査を待つ秒数。Render のディスク付きサービスは 30 秒で強制終了されるため既定 20 */
+  SHUTDOWN_GRACE_SECONDS: z.coerce.number().int().min(0).max(600).default(20),
   // Claude API の画像上限は 1枚 base64 で 10MB（元データで約 7.5MB）
   MAX_FILE_SIZE_MB: z.coerce.number().positive().max(7.5).default(7),
   // 1リクエストの画像が 20 枚を超えると解像度の上限が厳しくなるため 20 枚まで

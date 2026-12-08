@@ -8,6 +8,7 @@ import { findCategory } from './categories.js';
  * クライアント・商品・独自ルール・事例・チャンネルの既定値を YAML で管理する。
  *   config/channels.yml       … チャンネル → クライアント・商品・商材区分・媒体
  *   config/clients/<id>.yml   … クライアントごとの商品・ルール・事例
+ *   config/client-<id>.yml    … 同上（フォルダを作れない置き場所、例: Render の Secret Files 用）
  * クライアント情報を含むため、*.example.yml 以外はコミットしない（.gitignore 済み）。
  * 審査のたびに読み直すので、編集は再起動なしで反映される。
  */
@@ -130,18 +131,20 @@ export function loadConfig(dir: string): LoadedConfig {
   const channels = existsSync(channelsPath) ? readYaml(channelsPath, ChannelsFileSchema).channels : {};
 
   const clients = new Map<string, ClientConfig>();
+  const isYaml = (f: string) => /\.ya?ml$/.test(f) && !/\.example\.ya?ml$/.test(f);
+  const files: string[] = [];
   const clientsDir = join(dir, 'clients');
-  if (existsSync(clientsDir)) {
-    for (const f of readdirSync(clientsDir).sort()) {
-      if (!/\.ya?ml$/.test(f) || /\.example\.ya?ml$/.test(f)) continue;
-      const c = readYaml(join(clientsDir, f), ClientSchema);
-      if (clients.has(c.id)) throw new ConfigError(`クライアント id「${c.id}」が重複しています（${f}）`);
-      clients.set(c.id, c);
-    }
+  if (existsSync(clientsDir)) files.push(...readdirSync(clientsDir).filter(isYaml).sort().map((f) => join(clientsDir, f)));
+  // フォルダを作れない置き場所（Render の Secret Files など）向けに、config/client-<id>.yml も読む
+  if (existsSync(dir)) files.push(...readdirSync(dir).filter((f) => f.startsWith('client-') && isYaml(f)).sort().map((f) => join(dir, f)));
+  for (const path of files) {
+    const c = readYaml(path, ClientSchema);
+    if (clients.has(c.id)) throw new ConfigError(`クライアント id「${c.id}」が重複しています（${path}）`);
+    clients.set(c.id, c);
   }
 
   for (const [id, ch] of Object.entries(channels)) {
-    if (ch.client && !clients.has(ch.client)) throw new ConfigError(`channels.yml: ${id} のクライアント「${ch.client}」が config/clients/ にありません`);
+    if (ch.client && !clients.has(ch.client)) throw new ConfigError(`channels.yml: ${id} のクライアント「${ch.client}」が config/clients/（または config/client-<id>.yml）にありません`);
     if (ch.product && ch.client && !findProduct(clients.get(ch.client)!, ch.product)) {
       throw new ConfigError(`channels.yml: ${id} の商品「${ch.product}」がクライアント「${ch.client}」に登録されていません`);
     }

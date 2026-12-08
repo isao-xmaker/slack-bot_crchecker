@@ -1,0 +1,51 @@
+# Render の設定（Blueprint）。手順は docs/deploy-render.md
+# Socket Mode で Slack とつながるため、公開 URL のない Background Worker として動かす。
+services:
+  - type: worker
+    name: creative-compliance-bot
+    runtime: node
+    # 永続ディスクは有料プランのみ。最小プラン（0.5 CPU / 512MB）で十分
+    plan: 0.5c-512mb
+    # 1台だけで動かす（ディスク付きのサービスは複数台にできない。重複排除と審査待ちをメモリで持つ前提とも一致）
+    numInstances: 1
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    # 審査ログ・フィードバックログと、自動更新した Slack の App-Level Token を保存する
+    disk:
+      name: crcheck-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_DIR
+        value: /var/data
+      # クライアント設定は Secret Files（channels.yml, client-<id>.yml）に置く。リポジトリには入れない
+      - key: CONFIG_DIR
+        value: /etc/secrets
+      - key: SLACK_SOCKET_MODE
+        value: "true"
+      # 社内確認（導入手順書 STEP 0）が済むまで false のまま
+      - key: EXTERNAL_AI_SENDING_APPROVED
+        value: "false"
+      - key: SLACK_TRIGGER_KEYWORDS
+        value: 薬事チェック,薬機チェック,景表チェック,審査お願い
+      - key: LOG_LEVEL
+        value: info
+      # 以下は作成時に Render の画面で入力する（リポジトリには書かない）
+      - key: SLACK_BOT_TOKEN
+        sync: false
+      - key: SLACK_SIGNING_SECRET
+        sync: false
+      - key: SLACK_APP_TOKEN
+        sync: false
+      - key: SLACK_APP_REFRESH_TOKEN
+        sync: false
+      - key: SLACK_CLIENT_ID
+        sync: false
+      - key: SLACK_CLIENT_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: SLACK_REVIEW_CHANNEL_IDS
+        sync: false

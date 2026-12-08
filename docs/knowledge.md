@@ -18,9 +18,11 @@ config/
   channels.yml          チャンネル → クライアント・商品・商材区分・媒体の既定値
   clients/
     <id>.yml            クライアントごとの商品・ルール・事例
+  client-<id>.yml       同上（フォルダを作れない置き場所用。Render の Secret Files など）
   *.example.yml         設定例（これだけがコミットされる）
 ```
 
+- Render では `CONFIG_DIR=/etc/secrets` とし、Secret Files に `channels.yml` と `client-<id>.yml` を置きます（[deploy-render.md](deploy-render.md)）。
 - 設定例をコピーして作ります: `cp config/channels.example.yml config/channels.yml`、`cp config/clients/sample.example.yml config/clients/<id>.yml`
 - クライアント情報を含むため、`*.example.yml` 以外は `.gitignore` 済みです。サーバーへは Git 以外の方法（安全なファイル共有、シークレット管理、永続ボリューム等）で置いてください。
 - **審査のたびに読み直す**ので、編集は再起動なしで反映されます。書式に誤りがあると、依頼したスレッドに誤りの場所が表示され、審査は行われません（起動時にも検証します）。

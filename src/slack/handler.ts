@@ -55,6 +55,7 @@ export interface HandlerDeps {
 }
 
 const HELP_WORDS = /使い方|ヘルプ|help/i;
+const INTERRUPTED = '⚠️ Bot の再起動で審査が中断されました。このスレッドに「再審査」と書いてやり直してください。';
 const SPEC_RE = /(区分|商品)\s*[:：]/;
 
 /** 同じ投稿を二重に受け付けないための記録（Slack のイベント再送対策。1台で動かす前提） */
@@ -73,6 +74,9 @@ export class ReviewHandler {
   private readonly seen = new RecentKeys(5000);
   private readonly limit: ReturnType<typeof pLimit>;
   private readonly jobs = new Set<Promise<void>>();
+  /** 受け付けたがまだ結果を返していない審査（停止時に「中断」と知らせるため） */
+  private readonly inFlight = new Map<string, { channel: string; ackTs: string; msg: () => SlackMessage }>();
+  private stopping = false;
 
   constructor(private readonly deps: HandlerDeps) {
     this.limit = pLimit(deps.config.concurrency);
@@ -160,10 +164,37 @@ export class ReviewHandler {
       rootTs,
     );
 
-    const job = this.limit(() =>
-      this.runReview({ msg, rootTs, ackTs, revisionNo, target, material, resolved, previous: state.previous }),
-    ).finally(() => this.jobs.delete(job));
+    const key = `${msg.channelId}:${msg.ts}`;
+    if (ackTs) {
+      this.inFlight.set(key, {
+        channel: msg.channelId,
+        ackTs,
+        msg: () =>
+          ackMessage({ revisionNo, target, imageCount: material.files.length, hasCopy: !!material.copy, notes: resolved.notes, failures: [], stage: INTERRUPTED }),
+      });
+    }
+    const job = this.limit(async () => {
+      if (this.stopping) return; // 停止中は待機中の審査を始めない（中断として知らせる）
+      try {
+        await this.runReview({ msg, rootTs, ackTs, revisionNo, target, material, resolved, previous: state.previous });
+      } finally {
+        this.inFlight.delete(key);
+      }
+    }).finally(() => this.jobs.delete(job));
     this.jobs.add(job);
+  }
+
+  /**
+   * 停止する。実行中の審査を graceMs まで待ち、終わらなかったもの（待機中を含む）は
+   * 受付メッセージを「中断」に書き換える。利用者はスレッドに「再審査」と書けばやり直せる。
+   */
+  async shutdown(graceMs: number): Promise<void> {
+    this.stopping = true;
+    await Promise.race([this.idle(), new Promise((r) => setTimeout(r, graceMs))]);
+    const left = [...this.inFlight.values()];
+    this.inFlight.clear();
+    await Promise.allSettled(left.map((j) => this.deps.slack.update(j.channel, j.ackTs, j.msg())));
+    if (left.length > 0) this.deps.logger.warn({ interrupted: left.length }, 'reviews interrupted by shutdown');
   }
 
   /** 実行中・待機中の審査がすべて終わるまで待つ（テスト・停止時用） */
