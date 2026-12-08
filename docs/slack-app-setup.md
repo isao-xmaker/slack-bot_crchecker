@@ -68,4 +68,4 @@ DM 対応・リアクションでの進捗表示などを加える場合は、�
 
 ## 対応ファイル
 
-PNG / JPEG / WebP / GIF（実バイトのシグネチャで判定）。上限は `MAX_FILE_SIZE_MB`（既定 20MB）、`MAX_FILES_PER_REQUEST`（既定 10 枚）。動画・PDF・LP は Phase 2。
+PNG / JPEG / WebP / GIF（実バイトのシグネチャで判定）。上限は `MAX_FILE_SIZE_MB`（既定 7MB、Claude API の画像上限に合わせて 7.5MB まで）、`MAX_FILES_PER_REQUEST`（既定 10 枚、20 枚まで）。動画・PDF・LP は Phase 2。

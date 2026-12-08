@@ -59,6 +59,8 @@ Slack ──(Socket Mode / HTTP)──▶ Bolt (Node.js/TS) ──▶ 受付・�
 
 ## セットアップ
 
+**はじめて動かす方は [docs/getting-started.md](docs/getting-started.md)（導入手順書）を順に進めてください。** 社内確認から本番運用までの全ステップ、確認方法、困ったときの対処をまとめています。以下は要点のみです。
+
 1. **Supabase**: プロジェクトを作成し、`supabase/migrations/` の SQL をファイル名順に実行（SQL Editor または `supabase db push`）。必要に応じて `supabase/seed.example.sql` を参考に初期データを登録
 2. **Slack App**: `slack/manifest.yml` からアプリを作成し、ワークスペースにインストール → [docs/slack-app-setup.md](docs/slack-app-setup.md)
 3. **Claude API**: [Claude Console](https://platform.claude.com/) で API キーを発行し `ANTHROPIC_API_KEY` に設定（ローカル開発だけなら `ant auth login` でサインインしてもよい）。法令・ガイドラインを使う場合は `knowledge/` の手順で同期 → [knowledge/README.md](knowledge/README.md)

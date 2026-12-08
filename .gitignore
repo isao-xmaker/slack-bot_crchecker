@@ -7,3 +7,5 @@ dist/
 coverage/
 .DS_Store
 tmp/
+# クライアントの実データを含む SQL（supabase/seed.local.sql など）
+*.local.sql

@@ -2,7 +2,7 @@
 
 このリポジトリの開発・保守は Claude Code で行う。このファイルは Claude Code がセッション開始時に自動で読み込む。
 
-構想: `docs/concept.md` ／ 設計: `docs/*.md`。変更前に該当する設計書を読み、設計を変えたら設計書も更新する。
+構想: `docs/concept.md` ／ 設計: `docs/*.md` ／ 導入手順: `docs/getting-started.md`。変更前に該当する設計書を読み、設計を変えたら設計書も更新する。
 
 ## コマンド
 
