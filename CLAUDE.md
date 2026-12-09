@@ -2,7 +2,7 @@
 
 このリポジトリの開発・保守は Claude Code で行う。このファイルは Claude Code がセッション開始時に自動で読み込む。
 
-構想: `docs/concept.md` ／ 設計: `docs/*.md` ／ 導入手順: `docs/getting-started.md`。変更前に該当する設計書を読み、設計を変えたら設計書も更新する。
+構想: `docs/concept.md` ／ 設計: `docs/*.md` ／ 導入手順: `docs/getting-started.md` ／ 利用者向けの使い方: `docs/usage.md`（依頼の仕方や表示文言を変えたら更新する）。変更前に該当する設計書を読み、設計を変えたら設計書も更新する。
 
 現在は **Slack と Claude API だけで動く簡単版**（DB なし）。前回の審査結果は Slack のスレッドから読み返し、クライアント情報は `config/` の YAML、法令資料は `knowledge/`（→ Files API）、ログは `data/*.jsonl`。
 

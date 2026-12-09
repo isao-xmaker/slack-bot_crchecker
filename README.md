@@ -123,6 +123,7 @@ docs/          設計書
 
 ## ドキュメント
 
+- [使い方ガイド（Slack で審査を依頼する方へ）](docs/usage.md)
 - [導入手順書](docs/getting-started.md)
 - [Render で動かす](docs/deploy-render.md)
 - [アーキテクチャ](docs/architecture.md)
