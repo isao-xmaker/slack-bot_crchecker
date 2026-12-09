@@ -3,7 +3,7 @@ import { findCategory } from '../src/knowledge/categories.js';
 import { loadConfig, rulesFor } from '../src/knowledge/clientConfig.js';
 import type { LawDocument } from '../src/knowledge/lawLibrary.js';
 import { PROMPT_VERSION, REVIEW_SYSTEM } from '../src/review/prompts.js';
-import { Reviewer, type ReviewContext, type ReviewInput } from '../src/review/reviewer.js';
+import { Reviewer, type LpInput, type ReviewContext, type ReviewInput, type VideoInput } from '../src/review/reviewer.js';
 import { exampleConfigDir, MockLlm, reviewFinding, reviewResult, textOf } from './helpers/fixtures.js';
 
 const law: LawDocument = {
@@ -34,6 +34,8 @@ function context(o: Partial<ReviewContext> = {}): ReviewContext {
 const input = (o: Partial<ReviewInput> = {}): ReviewInput => ({
   copyText: '今だけ半額！シミが消える美容液',
   images: [{ label: '画像1: banner.png', mediaType: 'image/png', base64: 'AAAA' }],
+  videos: [],
+  lps: [],
   context: context(),
   previous: null,
   ...o,
@@ -100,5 +102,71 @@ describe('Reviewer', () => {
     expect(text).toContain('#1〜#2');
     expect(text).toContain('#1 シミが消える');
     expect(out.result.findings[0]).toMatchObject({ previous_ref: null, resolution_status: 'new' });
+  });
+
+  const video = (o: Partial<VideoInput> = {}): VideoInput => ({
+    label: '動画1: ad.mp4',
+    durationSec: 15,
+    frames: [
+      { atSec: 0, mediaType: 'image/jpeg', base64: 'F0' },
+      { atSec: 14.9, mediaType: 'image/jpeg', base64: 'F1' },
+    ],
+    audio: { status: 'transcribed', transcript: { text: 'これを飲めば日本一きれいに', segments: [{ start: 3, end: 6.5, text: 'これを飲めば日本一きれいに' }] }, by: 'openai:gpt-transcribe' },
+    ...o,
+  });
+  const lp = (o: Partial<LpInput> = {}): LpInput => ({
+    label: 'LP1',
+    url: 'https://lp.example.com/a',
+    finalUrl: 'https://lp.example.com/a/',
+    title: '薬用美白美容液',
+    viewport: 'mobile',
+    pageHeight: 3000,
+    screenshots: [
+      { fromY: 0, toY: 780, mediaType: 'image/jpeg', base64: 'S0' },
+      { fromY: 780, toY: 1560, mediaType: 'image/jpeg', base64: 'S1' },
+    ],
+    text: '定期コース初回980円\n※2回目以降 3,980円',
+    textTruncated: false,
+    ...o,
+  });
+
+  it('動画はコマを時刻つきで、LP はスクリーンショットを位置つきで送り、書き起こしと本文を依頼に含める', async () => {
+    const llm = new MockLlm({ review: reviewResult() });
+    await new Reviewer(llm, { model: 'm' }).run(input({ videos: [video()], lps: [lp()] }));
+    const content = llm.calls[0]!.content;
+    expect(content.filter((c) => c.type === 'image')).toHaveLength(5);
+    const text = textOf(content);
+    expect(text).toContain('【動画1: ad.mp4 0:14 のコマ】');
+    expect(text).toContain('【LP1 スクリーンショット 2/2（上から 780〜1560px）】');
+    expect(text).toContain('[0:03〜0:06] これを飲めば日本一きれいに');
+    expect(text).toContain('定期コース初回980円');
+    expect(text).toContain('転送先: https://lp.example.com/a/');
+    expect(text).toContain('それより下は画像なし');
+    // 動画・LP の内容は依頼ごとに変わるので、最後のテキスト（キャッシュ対象の後ろ）に入れる
+    expect(content.at(-1)!.type).toBe('text');
+  });
+
+  it('ナレーションを書き起こせなかった動画は、音声を審査できていないと伝える', async () => {
+    const llm = new MockLlm({ review: reviewResult() });
+    await new Reviewer(llm, { model: 'm' }).run(input({ videos: [video({ audio: { status: 'not_configured' } })] }));
+    expect(textOf(llm.calls[0]!.content)).toContain('ナレーションは審査できていない');
+  });
+
+  it('ナレーションや LP 本文にある禁止キーワードも検出し、長い本文は前後だけを引用する', async () => {
+    const llm = new MockLlm({ review: reviewResult({ image_texts: [], findings: [] }) });
+    const longText = `${'あ'.repeat(500)}業界最安値${'い'.repeat(500)}`;
+    const out = await new Reviewer(llm, { model: 'm' }).run(input({ copyText: null, videos: [video()], lps: [lp({ text: longText })] }));
+    const text = textOf(llm.calls[0]!.content);
+    expect(text).toContain('「日本一」が 動画1: ad.mp4 ナレーション に含まれる');
+    const lpFinding = out.result.findings.find((f) => f.location === 'LP1 本文')!;
+    expect(lpFinding.quoted_text).toContain('業界最安値');
+    expect(lpFinding.quoted_text!.length).toBeLessThan(200);
+  });
+
+  it('画像の合計が API の上限を超える場合は、送る前に分けて依頼するよう伝える', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => ({ atSec: i, mediaType: 'image/jpeg' as const, base64: 'x' }));
+    const llm = new MockLlm({ review: reviewResult() });
+    await expect(new Reviewer(llm, { model: 'm' }).run(input({ videos: [video({ frames: many })] }))).rejects.toThrow('素材を分けて');
+    expect(llm.calls).toHaveLength(0);
   });
 });

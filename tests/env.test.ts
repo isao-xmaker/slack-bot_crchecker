@@ -40,4 +40,12 @@ describe('loadEnv', () => {
   it('不足・不正な値はまとめて案内する', () => {
     expect(() => loadEnv({ ...base, SLACK_BOT_TOKEN: 'bad', PORT: 'x' })).toThrow(/SLACK_BOT_TOKEN[\s\S]*PORT/);
   });
+  it('動画・LP は既定で有効、音声の文字起こしは既定で無効（外部への送信を増やさない）', () => {
+    const env = loadEnv(base);
+    expect(env).toMatchObject({ MAX_VIDEOS_PER_REQUEST: 2, MAX_LP_URLS: 2, LP_VIEWPORT: 'mobile', TRANSCRIBE_PROVIDER: 'none', TRANSCRIBE_MODEL: 'gpt-transcribe' });
+  });
+  it('文字起こしを openai にするなら OPENAI_API_KEY が必須', () => {
+    expect(() => loadEnv({ ...base, TRANSCRIBE_PROVIDER: 'openai' })).toThrow('OPENAI_API_KEY');
+    expect(loadEnv({ ...base, TRANSCRIBE_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-x' }).TRANSCRIBE_PROVIDER).toBe('openai');
+  });
 });

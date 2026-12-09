@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/knowledge/clientConfig.js';
 import { Reviewer } from '../src/review/reviewer.js';
 import { ReviewHandler, type HandlerConfig } from '../src/slack/handler.js';
+import { UserFacingError } from '../src/util/errors.js';
 import type { SlackFileMeta } from '../src/slack/fileValidation.js';
 import { exampleConfigDir, MockLlm, PNG_BYTES, reviewFinding, reviewResult, silentLogger, textOf } from './helpers/fixtures.js';
 import { BOT, FakeSlack } from './helpers/fakeSlack.js';
@@ -24,7 +25,17 @@ const fetchFn = (async (url: string) => {
   return res;
 }) as unknown as typeof fetch;
 
-function setup(o: { config?: Partial<HandlerConfig>; llm?: MockLlm; configDir?: string; loadConfigError?: Error } = {}) {
+function setup(
+  o: {
+    config?: Partial<HandlerConfig>;
+    llm?: MockLlm;
+    configDir?: string;
+    loadConfigError?: Error;
+    lp?: ConstructorParameters<typeof ReviewHandler>[0]['lp'];
+    video?: ConstructorParameters<typeof ReviewHandler>[0]['video'];
+    fetchFn?: typeof fetch;
+  } = {},
+) {
   const slack = new FakeSlack();
   const llm = o.llm ?? new MockLlm({ review: reviewResult() });
   const dir = o.configDir ?? exampleConfigDir();
@@ -43,14 +54,17 @@ function setup(o: { config?: Partial<HandlerConfig>; llm?: MockLlm; configDir?: 
       triggerKeywords: ['薬事チェック'],
       externalAiApproved: true,
       botToken: 'xoxb-test',
-      maxFileBytes: 1024,
-      maxFiles: 5,
+      image: { maxBytes: 1024, maxCount: 5 },
+      video: null,
+      maxLpUrls: 0,
       maxLawDocuments: 5,
       concurrency: 1,
       ...o.config,
     },
     logger: silentLogger,
-    fetchFn,
+    fetchFn: o.fetchFn ?? fetchFn,
+    lp: o.lp ?? null,
+    video: o.video ?? null,
   });
   return { slack, llm, handler, reviewLog };
 }
@@ -224,5 +238,98 @@ describe('ReviewHandler', () => {
     const interrupted = t.slack.updates.filter((u) => u.msg.text.includes('中断'));
     expect(interrupted).toHaveLength(2);
     expect(interrupted[0]!.msg.text).toContain('再審査');
+  });
+
+  describe('LP', () => {
+    const fakeLp = (fail?: Error) => {
+      const urls: string[] = [];
+      return {
+        urls,
+        capturer: {
+          capture: async (url: string, label: string) => {
+            urls.push(url);
+            if (fail) throw fail;
+            return {
+              lp: { label, url, finalUrl: url, title: 'LP', viewport: 'mobile' as const, pageHeight: 800, screenshots: [{ fromY: 0, toY: 780, mediaType: 'image/jpeg' as const, base64: 'S' }], text: 'LP本文', textTruncated: false },
+              notes: ['LP1: ページが長いため…'],
+            };
+          },
+        },
+      };
+    };
+
+    it('本文の URL を LP として取得し、画像・コピーと一緒に審査する', async () => {
+      const lp = fakeLp();
+      const t = setup({ lp: lp.capturer, config: { maxLpUrls: 2 } });
+      await send(t.handler, t.slack.userMessage({ text: '薬事チェック <https://lp.example.com/a|LP>\n今だけ半額', files: [image()] }));
+      expect(lp.urls).toEqual(['https://lp.example.com/a']);
+      const text = textOf(t.llm.calls[0]!.content);
+      expect(text).toContain('LP本文');
+      expect(text).toContain('今だけ半額');
+      expect(text).not.toContain('https://lp.example.com/a|LP');
+      expect(t.slack.posts[0]!.msg.text).toContain('LP 1件');
+      expect(t.slack.updates.at(-1)!.msg.text).toContain('ページが長いため');
+      expect(t.reviewLog[0]).toMatchObject({ lps: 1 });
+    });
+
+    it('LP だけの依頼も受け付ける。取得できなければ理由を出す', async () => {
+      const t = setup({ lp: fakeLp(new UserFacingError('LP1: LP を開けませんでした（HTTP 404）。')).capturer, config: { maxLpUrls: 2 } });
+      await send(t.handler, t.slack.userMessage({ text: '薬事チェック <https://lp.example.com/404>', files: [] }));
+      expect(t.llm.calls).toHaveLength(0);
+      const last = t.slack.updates.at(-1)!.msg.text;
+      expect(last).toContain('HTTP 404');
+      expect(last).toContain('審査できる素材がありません');
+    });
+
+    it('LP の取得が無効なら、URL は審査していないと伝える', async () => {
+      await send(s.handler, s.slack.userMessage({ text: '薬事チェック <https://lp.example.com/a>\n今だけ半額', files: [] }));
+      expect(s.llm.calls).toHaveLength(1);
+      expect(s.slack.updates.at(-1)!.msg.text).toContain('LP の取得が設定されていない');
+    });
+  });
+
+  describe('動画', () => {
+    const MP4 = new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0, 1, 2, 3]);
+    const videoFile: SlackFileMeta = { id: 'FV', name: 'ad.mp4', mimetype: 'video/mp4', size: MP4.byteLength, url_private_download: 'https://files.slack.com/files-pri/T1-FV/download/ad.mp4' };
+    const fetchByType = (async (url: string) => {
+      const res = new Response(url.endsWith('.mp4') ? MP4 : PNG_BYTES);
+      Object.defineProperty(res, 'url', { value: url });
+      return res;
+    }) as unknown as typeof fetch;
+
+    it('添付の動画をコマと書き起こしにして審査に渡す', async () => {
+      const processed: { label: string; head: string }[] = [];
+      const video = {
+        process: async (path: string, label: string) => {
+          const { readFile } = await import('node:fs/promises');
+          processed.push({ label, head: (await readFile(path)).subarray(4, 8).toString() });
+          return {
+            video: { label, durationSec: 5, frames: [{ atSec: 0, mediaType: 'image/jpeg' as const, base64: 'F' }], audio: { status: 'not_configured' as const } },
+            notes: [`${label}: 音声の文字起こしが設定されていないため、ナレーションは審査していません`],
+          };
+        },
+      };
+      const t = setup({ video, fetchFn: fetchByType, config: { video: { maxBytes: 1000, maxCount: 2 } } });
+      await send(t.handler, t.slack.userMessage({ text: '薬事チェック', files: [videoFile, image()] }));
+      expect(processed).toEqual([{ label: '動画1: ad.mp4', head: 'ftyp' }]);
+      const content = t.llm.calls[0]!.content;
+      expect(content.filter((c) => c.type === 'image')).toHaveLength(2);
+      expect(textOf(content)).toContain('【動画1: ad.mp4 0:00 のコマ】');
+      expect(t.slack.posts[0]!.msg.text).toContain('画像 1枚｜動画 1本');
+      expect(t.slack.updates.at(-1)!.msg.text).toContain('ナレーションは審査していません');
+      expect(t.reviewLog[0]).toMatchObject({ videos: [{ seconds: 5, frames: 1, audio: 'not_configured' }] });
+    });
+
+    it('動画の拡張子でも中身が動画でなければ取り込まない', async () => {
+      const fake = (async (url: string) => {
+        const res = new Response('<html>login</html>');
+        Object.defineProperty(res, 'url', { value: url });
+        return res;
+      }) as unknown as typeof fetch;
+      const t = setup({ video: { process: async () => Promise.reject(new Error('should not be called')) }, fetchFn: fake, config: { video: { maxBytes: 1000, maxCount: 2 } } });
+      await send(t.handler, t.slack.userMessage({ text: '薬事チェック\n今だけ半額', files: [videoFile] }));
+      expect(t.slack.updates.at(-1)!.msg.text).toContain('動画ファイルとして認識できませんでした');
+      expect(t.llm.calls).toHaveLength(1); // コピーだけで審査は続ける
+    });
   });
 });

@@ -4,7 +4,10 @@ import { RULE_TYPES, type CaseConfig, type ClientConfig, type ProductConfig, typ
 import type { LawDocument } from '../knowledge/lawLibrary.js';
 import { applyGuardrails } from './guardrails.js';
 import { emptyUsage, type ContentPart, type Effort, type ImageMediaType, type LlmClient, type Usage } from './llm.js';
+import { UserFacingError } from '../util/errors.js';
 import { findKeywordHits } from './precheck.js';
+import { formatTime } from '../media/ffmpeg.js';
+import type { Transcript } from '../media/transcribe.js';
 import { PROMPT_VERSION, REVIEW_SYSTEM } from './prompts.js';
 import { ReviewResultSchema, type ReviewResult } from './schema.js';
 
@@ -12,6 +15,32 @@ export interface ImageInput {
   label: string; // 例: 「画像1: banner.png」
   mediaType: ImageMediaType;
   base64: string;
+}
+
+/** 動画（時刻つきのコマ画像と、音声の書き起こし） */
+export interface VideoInput {
+  label: string; // 例: 「動画1: ad.mp4」
+  durationSec: number;
+  frames: { atSec: number; mediaType: 'image/jpeg'; base64: string }[];
+  audio:
+    | { status: 'transcribed'; transcript: Transcript; by: string }
+    | { status: 'no_audio' }
+    | { status: 'not_configured' }
+    | { status: 'failed' };
+}
+
+/** LP（縦に分割したスクリーンショットと、ページの本文テキスト） */
+export interface LpInput {
+  label: string; // 例: 「LP1」
+  url: string;
+  finalUrl: string;
+  title: string;
+  viewport: 'mobile' | 'desktop';
+  pageHeight: number;
+  /** fromY〜toY はページ上端からの位置（CSS px） */
+  screenshots: { fromY: number; toY: number; mediaType: 'image/jpeg'; base64: string }[];
+  text: string;
+  textTruncated: boolean;
 }
 
 /** 審査に使うナレッジ（4階層を区別して保持する） */
@@ -31,6 +60,8 @@ export interface ReviewContext {
 export interface ReviewInput {
   copyText: string | null;
   images: ImageInput[];
+  videos: VideoInput[];
+  lps: LpInput[];
   context: ReviewContext;
   /** 再審査時：前回の審査結果（Slack に表示したもの）と、その指摘件数 */
   previous: { text: string; findingCount: number } | null;
@@ -56,15 +87,28 @@ export class Reviewer {
     const started = Date.now();
     const ctx = input.context;
 
-    // 並びは「資料（審査間で共通・キャッシュ対象）→ 画像 → 依頼ごとのテキスト」
+    // 並びは「資料（審査間で共通・キャッシュ対象）→ 画像・動画のコマ・LP のスクリーンショット → 依頼ごとのテキスト」
     const content: ContentPart[] = [
       ...ctx.lawDocuments.map((d) => ({ type: 'document' as const, fileId: d.fileId, title: d.title, context: documentContext(d) })),
       ...input.images.flatMap((img) => [
         { type: 'text' as const, text: `【${img.label}】` },
         { type: 'image' as const, mediaType: img.mediaType, base64: img.base64 },
       ]),
+      ...input.videos.flatMap((v) =>
+        v.frames.flatMap((f) => [
+          { type: 'text' as const, text: `【${v.label} ${formatTime(f.atSec)} のコマ】` },
+          { type: 'image' as const, mediaType: f.mediaType, base64: f.base64 },
+        ]),
+      ),
+      ...input.lps.flatMap((lp) =>
+        lp.screenshots.flatMap((s, i) => [
+          { type: 'text' as const, text: `【${lp.label} スクリーンショット ${i + 1}/${lp.screenshots.length}（上から ${s.fromY}〜${s.toY}px）】` },
+          { type: 'image' as const, mediaType: s.mediaType, base64: s.base64 },
+        ]),
+      ),
       { type: 'text', text: renderRequest(input) },
     ];
+    assertWithinLimits(content);
 
     const res = await this.llm.structured({
       model: this.opts.model,
@@ -80,6 +124,7 @@ export class Reviewer {
       previousFindingCount: input.previous?.findingCount ?? 0,
       rules: ctx.rules,
       copyText: input.copyText,
+      extraTexts: extraTexts(input),
     });
 
     return {
@@ -90,6 +135,21 @@ export class Reviewer {
       durationMs: Date.now() - started,
       lawDocumentKeys: ctx.lawDocuments.map((d) => d.key),
     };
+  }
+}
+
+/** Claude API の上限（1リクエスト 100 枚・32MB）を超えないよう、送る前に確かめる */
+const MAX_IMAGES_PER_REQUEST = 100;
+const MAX_IMAGE_PAYLOAD_BYTES = 28 * 1024 * 1024;
+
+function assertWithinLimits(content: ContentPart[]): void {
+  const images = content.filter((p): p is Extract<ContentPart, { type: 'image' }> => p.type === 'image');
+  if (images.length > MAX_IMAGES_PER_REQUEST) {
+    throw new UserFacingError(`画像・動画のコマ・LP の画面の合計が ${images.length} 枚あり、1回で審査できる上限（${MAX_IMAGES_PER_REQUEST} 枚）を超えています。素材を分けて依頼してください。`);
+  }
+  const bytes = images.reduce((n, p) => n + p.base64.length, 0);
+  if (bytes > MAX_IMAGE_PAYLOAD_BYTES) {
+    throw new UserFacingError('素材の合計サイズが大きすぎます。画像の枚数を減らすか、素材を分けて依頼してください。');
   }
 }
 
@@ -120,11 +180,16 @@ export function renderRequest(input: ReviewInput): string {
         `- 主に確認する法令・制度（ヒント）: ${k.category?.applicableRules.join(' / ') || '（未設定）'}`,
         `- 媒体: ${k.media ?? '（未指定）'}`,
         `- 画像: ${input.images.length}枚`,
+        `- 動画: ${input.videos.length}本`,
+        `- LP: ${input.lps.length}件`,
       ].join('\n'),
     ),
   );
 
-  parts.push(section('投稿本文のコピー（審査対象）', copyText && copyText.length > 0 ? copyText : '（本文コピーなし。画像内テキストのみ）'));
+  parts.push(section('投稿本文のコピー（審査対象）', copyText && copyText.length > 0 ? copyText : '（本文コピーなし。画像・動画・LP 内のテキストのみ）'));
+
+  for (const v of input.videos) parts.push(section(`${v.label}（審査対象の動画）`, renderVideo(v)));
+  for (const lp of input.lps) parts.push(section(`${lp.label}（審査対象の LP）`, renderLp(lp)));
 
   // [product_info]
   if (k.product) {
@@ -165,7 +230,7 @@ export function renderRequest(input: ReviewInput): string {
         .join('\n'),
     ),
   );
-  const hints = findKeywordHits(k.rules, copyText ? [{ where: '本文コピー', text: copyText }] : []);
+  const hints = findKeywordHits(k.rules, [...(copyText ? [{ where: '本文コピー', text: copyText }] : []), ...extraTexts(input)]);
   if (hints.length > 0) {
     parts.push(
       section(
@@ -211,4 +276,52 @@ export function renderRequest(input: ReviewInput): string {
   }
 
   return parts.join('\n\n');
+}
+
+function renderVideo(v: VideoInput): string {
+  const lines = [
+    `- 長さ: ${formatTime(v.durationSec)}（${Math.round(v.durationSec * 10) / 10}秒）`,
+    `- コマ画像: ${v.frames.length}枚（${v.frames.map((f) => formatTime(f.atSec)).join(', ')}）。コマの間の映像は見えていない。`,
+  ];
+  switch (v.audio.status) {
+    case 'transcribed': {
+      const t = v.audio.transcript;
+      lines.push(`- 音声: 自動文字起こし（${v.audio.by}）。聞き間違いを含みうるため、断定に使う場合はその旨を書くこと。`);
+      lines.push('### ナレーション・音声の書き起こし');
+      lines.push(
+        t.segments
+          ? t.segments.map((s) => `[${formatTime(s.start)}〜${formatTime(s.end)}] ${s.text}`).join('\n')
+          : `（時刻なし）${t.text || '（発話なし）'}`,
+      );
+      break;
+    }
+    case 'no_audio':
+      lines.push('- 音声: なし（音声トラックがない）');
+      break;
+    case 'not_configured':
+    case 'failed':
+      lines.push('- 音声: 書き起こしなし。ナレーションは審査できていないため、音声で述べられる内容に依存する論点は missing_info に「ナレーションの確認」と書くこと。');
+      break;
+  }
+  return lines.join('\n');
+}
+
+function renderLp(lp: LpInput): string {
+  const covered = lp.screenshots.at(-1)?.toY ?? 0;
+  return [
+    `- URL: ${lp.url}${lp.finalUrl !== lp.url ? `（転送先: ${lp.finalUrl}）` : ''}`,
+    `- ページタイトル: ${lp.title || '（なし）'}`,
+    `- 表示: ${lp.viewport === 'mobile' ? 'スマートフォン（幅390px）' : 'パソコン（幅1280px）'}。ページの高さ ${lp.pageHeight}px`,
+    `- スクリーンショット: ${lp.screenshots.length}枚（上から ${covered}px まで${covered < lp.pageHeight ? '。それより下は画像なし。本文テキストで確認すること' : '。ページ全体'}）`,
+    `### ページの本文テキスト（ブラウザで表示された文字。画像内の文字は含まない）${lp.textTruncated ? '（長いため途中まで）' : ''}`,
+    lp.text || '（本文テキストなし）',
+  ].join('\n');
+}
+
+/** コピー以外の審査対象テキスト（禁止キーワードの検出に使う） */
+export function extraTexts(input: Pick<ReviewInput, 'videos' | 'lps'>): { where: string; text: string }[] {
+  return [
+    ...input.videos.flatMap((v) => (v.audio.status === 'transcribed' && v.audio.transcript.text ? [{ where: `${v.label} ナレーション`, text: v.audio.transcript.text }] : [])),
+    ...input.lps.flatMap((lp) => (lp.text ? [{ where: `${lp.label} 本文`, text: lp.text }] : [])),
+  ];
 }

@@ -1,4 +1,5 @@
 import { parseCategorySpec, parseProductSpec, stripSpecs, type Category } from '../knowledge/categories.js';
+import { extractLpUrls, stripLinks } from '../lp/urls.js';
 import { extractCopyText } from '../util/text.js';
 import { BLOCK, FINDING_BLOCK_RE } from './blocks/result.js';
 import type { SlackFileMeta } from './fileValidation.js';
@@ -58,6 +59,8 @@ export function analyzeThread(messages: ThreadMessage[], bot: BotIdentity): Thre
 export interface Material {
   files: SlackFileMeta[];
   copy: string | null;
+  /** 本文に書かれた LP の URL */
+  lpUrls: string[];
   categorySpec: Category | 'invalid' | null;
   /** 認識できなかった区分の値（「区分：○○」の ○○） */
   invalidCategoryValue: string | null;
@@ -68,13 +71,14 @@ export interface Material {
  * 審査する素材と指定を決める。
  * - 画像：最新の投稿に画像があればそれ、なければスレッド内で最後に画像を投稿したもの（コピーだけ直した再審査）
  * - コピー：最新の投稿にコピーがあればそれ、なければスレッド内で最後にコピーを書いたもの
+ * - LP：最新の投稿に URL があればそれ、なければスレッド内で最後に URL を書いたもの
  * - 区分・商品：スレッド内で最後に指定されたもの
  */
 export function resolveMaterial(userMessages: ThreadMessage[], triggerWords: string[], botUserId: string | null): Material {
   const sorted = [...userMessages].sort((a, b) => Number(a.ts) - Number(b.ts));
   const copyOf = (m: ThreadMessage) => {
     const withoutMention = botUserId ? m.text.split(`<@${botUserId}>`).join('') : m.text;
-    const c = extractCopyText(stripSpecs(withoutMention), [...triggerWords, ...REREVIEW_WORDS]);
+    const c = extractCopyText(stripLinks(stripSpecs(withoutMention)), [...triggerWords, ...REREVIEW_WORDS]);
     return c.length > 0 ? c : null;
   };
   const latestWith = <T>(pick: (m: ThreadMessage) => T | null): T | null => {
@@ -93,6 +97,10 @@ export function resolveMaterial(userMessages: ThreadMessage[], triggerWords: str
   return {
     files: latestWith((m) => (m.files.length > 0 ? m.files : null)) ?? [],
     copy: latestWith(copyOf),
+    lpUrls: latestWith((m) => {
+      const urls = extractLpUrls(m.text);
+      return urls.length > 0 ? urls : null;
+    }) ?? [],
     categorySpec,
     invalidCategoryValue,
     productSpec: latestWith((m) => parseProductSpec(m.text)),

@@ -6,10 +6,16 @@ export function simpleMessage(text: string): SlackMessage {
   return { text, blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }] };
 }
 
+export interface MaterialCounts {
+  images: number;
+  videos: number;
+  lps: number;
+}
+
 export function ackMessage(p: {
   revisionNo: number;
   target: string;
-  imageCount: number;
+  counts: MaterialCounts;
   hasCopy: boolean;
   /** 条件についての注意（商品が見つからない等） */
   notes: string[];
@@ -20,7 +26,13 @@ export function ackMessage(p: {
   const lines = [
     `*${title}*`,
     p.target,
-    `画像 ${p.imageCount}枚｜コピー ${p.hasCopy ? 'あり' : 'なし'}｜状況：${esc(p.stage)}`,
+    [
+      `画像 ${p.counts.images}枚`,
+      ...(p.counts.videos > 0 ? [`動画 ${p.counts.videos}本`] : []),
+      ...(p.counts.lps > 0 ? [`LP ${p.counts.lps}件`] : []),
+      `コピー ${p.hasCopy ? 'あり' : 'なし'}`,
+      `状況：${esc(p.stage)}`,
+    ].join('｜'),
     ...p.notes.map((n) => `⚠️ ${esc(n)}`),
     ...(p.failures.length > 0 ? ['*取り込めなかったファイル*', ...p.failures.map((f) => `• ${esc(f)}`)] : []),
   ];
@@ -44,7 +56,8 @@ export const BLOCKED_MESSAGE =
 
 export const HELP_TEXT = [
   '*薬事・景表チェック Bot の使い方*',
-  '• 画像とコピーを投稿し「薬事チェックお願いします」と書く（または Bot をメンション）',
+  '• 画像・動画とコピーを投稿し「薬事チェックお願いします」と書く（または Bot をメンション）',
+  '• LP は URL を本文に貼る（例：薬事チェックお願いします https://example.com/lp）',
   '• 商材区分・商品を指定する場合は、本文に `区分：化粧品` `商品：○○` のように書く（チャンネルに既定値があれば省略可）',
   '• 結果スレッドに修正版の画像やコピーを投稿 → 前回の指摘を踏まえて再審査',
   '• 指摘ごとの「…」メニューから 妥当／過剰判定／修正案を採用 を記録できます（精度改善に使います）',

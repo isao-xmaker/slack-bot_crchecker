@@ -1,4 +1,4 @@
-/** MVP で受け付ける画像形式。拡張子や Slack 申告の MIME ではなく、実バイト列のシグネチャで判定する */
+/** 受け付ける画像形式。拡張子や Slack 申告の MIME ではなく、実バイト列のシグネチャで判定する */
 export const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 export type AllowedImageType = (typeof ALLOWED_IMAGE_TYPES)[number];
 
@@ -36,30 +36,63 @@ export interface SlackFileMeta {
   url_private?: string | undefined;
 }
 
+/** 受け付ける動画形式（Slack の申告 MIME）。実バイトでも確かめる */
+export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'] as const;
+
+/** 動画の実バイト判定（MP4 / MOV / M4V は ftyp ボックス、WebM は EBML ヘッダ） */
+export function sniffVideoType(bytes: Uint8Array): 'video/mp4' | 'video/quicktime' | 'video/webm' | null {
+  const b = bytes;
+  if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+    const brand = String.fromCharCode(b[8]!, b[9]!, b[10]!, b[11]!);
+    return brand === 'qt  ' ? 'video/quicktime' : 'video/mp4';
+  }
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'video/webm';
+  return null;
+}
+
+export type FileKind = 'image' | 'video';
+
+export interface KindLimits {
+  maxBytes: number;
+  maxCount: number;
+}
+
 export interface FileScreening {
-  accepted: SlackFileMeta[];
+  accepted: { file: SlackFileMeta; kind: FileKind }[];
   rejected: { file: SlackFileMeta; reason: string }[];
 }
 
+const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);
+
 /** ダウンロード前の一次判定（申告値で明らかに対象外のものを落とす） */
-export function screenSlackFiles(files: SlackFileMeta[], opts: { maxBytes: number; maxFiles: number }): FileScreening {
-  const accepted: SlackFileMeta[] = [];
+export function screenSlackFiles(files: SlackFileMeta[], limits: { image: KindLimits; video: KindLimits | null }): FileScreening {
+  const accepted: FileScreening['accepted'] = [];
   const rejected: FileScreening['rejected'] = [];
+  const count = { image: 0, video: 0 };
+  const supported = limits.video ? 'PNG / JPEG / WebP / GIF 画像と、MP4 / MOV / WebM 動画' : 'PNG / JPEG / WebP / GIF 画像';
   for (const f of files) {
     const name = f.name ?? f.id;
-    if (!f.mimetype || !(ALLOWED_IMAGE_TYPES as readonly string[]).includes(f.mimetype)) {
-      rejected.push({ file: f, reason: `${name}: 未対応の形式です（${f.mimetype ?? f.filetype ?? '不明'}）。現在は PNG / JPEG / WebP / GIF 画像に対応しています。` });
+    const kind: FileKind | null = (ALLOWED_IMAGE_TYPES as readonly string[]).includes(f.mimetype ?? '')
+      ? 'image'
+      : limits.video && (ALLOWED_VIDEO_TYPES as readonly string[]).includes(f.mimetype ?? '')
+        ? 'video'
+        : null;
+    if (!kind) {
+      rejected.push({ file: f, reason: `${name}: 未対応の形式です（${f.mimetype ?? f.filetype ?? '不明'}）。${supported}に対応しています。` });
       continue;
     }
-    if (typeof f.size === 'number' && f.size > opts.maxBytes) {
-      rejected.push({ file: f, reason: `${name}: ファイルサイズが上限（${Math.round(opts.maxBytes / 1024 / 1024)}MB）を超えています。` });
+    const lim = kind === 'image' ? limits.image : limits.video!;
+    const noun = kind === 'image' ? '画像' : '動画';
+    if (typeof f.size === 'number' && f.size > lim.maxBytes) {
+      rejected.push({ file: f, reason: `${name}: ${noun}のファイルサイズが上限（${mb(lim.maxBytes)}MB）を超えています。` });
       continue;
     }
-    if (accepted.length >= opts.maxFiles) {
-      rejected.push({ file: f, reason: `${name}: 1回の依頼で審査できる画像は ${opts.maxFiles} 枚までです。` });
+    if (count[kind] >= lim.maxCount) {
+      rejected.push({ file: f, reason: `${name}: 1回の依頼で審査できる${noun}は ${lim.maxCount} ${kind === 'image' ? '枚' : '本'}までです。` });
       continue;
     }
-    accepted.push(f);
+    count[kind]++;
+    accepted.push({ file: f, kind });
   }
   return { accepted, rejected };
 }

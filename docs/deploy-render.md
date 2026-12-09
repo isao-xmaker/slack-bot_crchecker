@@ -7,7 +7,8 @@ Mac で動かしていた Bot を、[Render](https://render.com/) のサーバ�
 | 項目 | 内容 |
 |---|---|
 | サービスの種類 | Background Worker（Socket Mode なので公開 URL は不要） |
-| プラン | 0.5 CPU / 512MB（月 $7） |
+| 動かし方 | Docker（リポジトリの `Dockerfile`。LP 用の Chromium と動画用の ffmpeg が入ったイメージ） |
+| プラン | 1 CPU / 2GB（`1c-2g`、月 $25）。LP を開くブラウザがメモリを使うため、512MB のプランでは足りません |
 | 永続ディスク | 1GB（月 $0.25）。`/var/data` に審査ログ・フィードバックログ・自動更新した Slack のトークンを保存 |
 | クライアント設定 | Render の **Secret Files**（リポジトリには入れない） |
 | 法令資料 | リポジトリの `knowledge/`（公開資料なのでコミットしてよい） |
@@ -56,8 +57,11 @@ Mac で使っていたトークンは、Mac の `data/` に保存された値で
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | Mac の `.env` と同じ |
 | `ANTHROPIC_API_KEY` | Mac の `.env` と同じ（本番用に別のキーを発行するのがおすすめ） |
 | `SLACK_REVIEW_CHANNEL_IDS` | 審査を受け付けるチャンネルID（空欄なら Bot が参加している全チャンネル） |
+| `OPENAI_API_KEY` | 動画のナレーションを文字起こしする場合だけ（空欄でよい。STEP 6） |
 
 7. **Apply**（または **Deploy Blueprint**）を押す
+
+初回のビルドは、Docker イメージ（約 1GB）を作るため 5〜10 分ほどかかります。
 
 > ここで入力を求められるのは、最初に作るときだけです。あとで値を変えるときは、サービスの **Environment** 画面で変更します。
 
@@ -69,6 +73,8 @@ Mac で使っていたトークンは、Mac の `data/` に保存された値で
 Slack app-level token refreshed
 ⚡️ creative compliance bot started
 ```
+
+起動ログの `video` と `lp` が `on` になっていれば、動画と LP も審査できます。
 
 Slack の試験用チャンネルで、Bot をメンションして「使い方」と投稿し、返信が来ることを確認してください。
 
@@ -91,6 +97,19 @@ Logs に `config loaded` と、登録したクライアント数が出れば読�
 ## STEP 5: AI 審査を有効にする（社内確認の後）
 
 導入手順書の STEP 0（外部AIへの送信可否の確認）が済んだら、**Environment** 画面で `EXTERNAL_AI_SENDING_APPROVED` を `true` にして **Save and deploy** を押します。
+
+> `render.yaml` にもこの値（`false`）が書いてあります。Blueprint の同期で画面の値が上書きされることがあるため、社内確認が済んだら `render.yaml` の値も `"true"` に変えてコミットしておくと確実です。
+
+## STEP 6: 動画のナレーションの文字起こしを有効にする（任意・社内確認の後）
+
+動画の音声を OpenAI に送ってよいことを確認したら（導入手順書 STEP 0）、**Environment** 画面で次の2つを設定して **Save and deploy** を押します。
+
+| 変数 | 値 |
+|---|---|
+| `TRANSCRIBE_PROVIDER` | `openai` |
+| `OPENAI_API_KEY` | OpenAI で発行した API キー |
+
+Logs の起動メッセージが `video: "on（音声: gpt-transcribe）"` になれば有効です。`TRANSCRIBE_PROVIDER` も `render.yaml` に書いてあるので、STEP 5 と同じく `render.yaml` 側も変えておくと確実です。
 
 ---
 
@@ -118,5 +137,7 @@ Logs に `config loaded` と、登録したクライアント数が出れば読�
 | Logs に「App-Level Token を更新できませんでした」（`invalid_refresh_token`） | Refresh Token が使用済み（Mac と同時に動かした、STEP 1 を飛ばした等）。STEP 1 をやり直し、**Environment** で `SLACK_APP_TOKEN` と `SLACK_APP_REFRESH_TOKEN` を新しい値にして **Save and deploy** |
 | 同じ投稿に2回返信が来る | Mac の Bot が動いている。Mac 側を止める |
 | Logs に「…の内容に誤りがあります」 | 表示されたファイル（Secret Files）と項目を直して **Save and deploy** |
-| 起動しない（ビルドで失敗） | Logs のビルドのエラーを確認する。`NODE_VERSION` は 22 |
+| 起動しない（ビルドで失敗） | Logs のビルドのエラーを確認する。`package.json` の `playwright` の版を変えた場合は、`Dockerfile` の `FROM mcr.microsoft.com/playwright:v<版>-noble` も同じ版にする |
+| 以前の設定（Node・512MB プラン）で作ったサービスが動画・LP に対応しない | サービスの **Settings** で Runtime（Docker）とプラン（2GB）を変える。変えられない場合は、サービスを作り直す（STEP 1 から。ディスクも新しくなるため App-Level Token の作り直しが必要） |
+| LP の取得中に Bot が再起動する（Logs に out of memory） | プランを 4GB（`2c-4g`）に上げるか、`REVIEW_CONCURRENCY=1` にする |
 | ディスクを作り直した・消した | 保存していたトークンが失われるため、STEP 1 からやり直す |

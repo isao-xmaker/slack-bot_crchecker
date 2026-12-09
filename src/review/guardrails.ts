@@ -26,6 +26,8 @@ export interface GuardrailContext {
   /** クライアント独自ルール（禁止表現のキーワード検出に使う） */
   rules: RuleConfig[];
   copyText: string | null;
+  /** コピー以外に禁止キーワードを探すテキスト（動画のナレーション、LP の本文） */
+  extraTexts?: { where: string; text: string }[];
 }
 
 /**
@@ -118,6 +120,7 @@ function missedProhibitedExpressions(result: ReviewResult, ctx: GuardrailContext
   const sources = [
     ...(ctx.copyText ? [{ where: '本文コピー', text: ctx.copyText }] : []),
     ...result.image_texts.map((t) => ({ where: t.location, text: t.text })),
+    ...(ctx.extraTexts ?? []),
   ];
   const prohibited = ctx.rules.filter((r) => r.type === 'prohibited_expression');
   const covered = normalize(result.findings.map((f) => `${f.quoted_text ?? ''} ${f.reason} ${f.basis.map((b) => b.source).join(' ')}`).join(' '));
@@ -129,7 +132,7 @@ function missedProhibitedExpressions(result: ReviewResult, ctx: GuardrailContext
     out.push({
       scope: 'expression',
       location: hit.where,
-      quoted_text: hit.text,
+      quoted_text: excerpt(hit.text, hit.keyword),
       issue_type: 'client_rule',
       legal_or_operational: 'operational',
       risk: SEVERITY_TO_RISK[hit.rule.severity],
@@ -145,4 +148,15 @@ function missedProhibitedExpressions(result: ReviewResult, ctx: GuardrailContext
     });
   }
   return out;
+}
+
+/** 長いテキスト（LP の本文など）は、キーワードの前後だけを引用する */
+export function excerpt(text: string, keyword: string, max = 160): string {
+  if (text.length <= max) return text;
+  const flat = text.normalize('NFKC').toLowerCase();
+  const i = flat.indexOf(keyword.normalize('NFKC').toLowerCase());
+  if (i < 0) return `${text.slice(0, max)}…`;
+  const from = Math.max(0, i - Math.floor((max - keyword.length) / 2));
+  const to = Math.min(text.length, from + max);
+  return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`;
 }

@@ -2,15 +2,17 @@ import pLimit from 'p-limit';
 import { findCategory, isKnownCategory, type Category } from '../knowledge/categories.js';
 import { ConfigError, findProduct, rulesFor, type ClientConfig, type LoadedConfig, type ProductConfig } from '../knowledge/clientConfig.js';
 import type { LawLibrary } from '../knowledge/lawLibrary.js';
-import type { ReviewContext, Reviewer } from '../review/reviewer.js';
+import type { LpCapturer } from '../lp/capture.js';
+import type { VideoProcessor } from '../media/video.js';
+import type { LpInput, ReviewContext, Reviewer } from '../review/reviewer.js';
 import { UserFacingError } from '../util/errors.js';
 import type { JsonlWriter } from '../util/jsonl.js';
 import type { Logger } from '../util/logger.js';
 import { escapeMrkdwn as esc } from '../util/text.js';
-import { ackMessage, askCategoryMessage, BLOCKED_MESSAGE, HELP_TEXT, simpleMessage } from './blocks/messages.js';
+import { ackMessage, askCategoryMessage, BLOCKED_MESSAGE, HELP_TEXT, simpleMessage, type MaterialCounts } from './blocks/messages.js';
 import { buildResultMessages, type SlackMessage } from './blocks/result.js';
-import type { SlackFileMeta } from './fileValidation.js';
-import { downloadImages } from './files.js';
+import { ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES, type KindLimits, type SlackFileMeta } from './fileValidation.js';
+import { downloadMaterials } from './files.js';
 import { analyzeThread, isOurs, REREVIEW_WORDS, resolveMaterial, type ThreadMessage, type ThreadState } from './thread.js';
 
 /** Slack への読み書き（テストではモックに差し替える） */
@@ -37,8 +39,11 @@ export interface HandlerConfig {
   triggerKeywords: string[];
   externalAiApproved: boolean;
   botToken: string;
-  maxFileBytes: number;
-  maxFiles: number;
+  image: KindLimits;
+  /** null なら動画は受け付けない */
+  video: KindLimits | null;
+  /** 1回の依頼で取得する LP の上限（0 なら LP は扱わない） */
+  maxLpUrls: number;
   maxLawDocuments: number;
   concurrency: number;
 }
@@ -49,6 +54,10 @@ export interface HandlerDeps {
   loadConfig: () => LoadedConfig;
   law: Pick<LawLibrary, 'select'>;
   reviewLog: Pick<JsonlWriter, 'append'>;
+  /** 動画の処理（ffmpeg・文字起こし）。未設定なら動画は扱わない */
+  video?: Pick<VideoProcessor, 'process'> | null;
+  /** LP の取得（ヘッドレスブラウザ）。未設定なら LP は扱わない */
+  lp?: LpCapturer | null;
   config: HandlerConfig;
   logger: Logger;
   fetchFn?: typeof fetch;
@@ -73,6 +82,8 @@ class RecentKeys {
 export class ReviewHandler {
   private readonly seen = new RecentKeys(5000);
   private readonly limit: ReturnType<typeof pLimit>;
+  /** ブラウザはメモリを多く使うため、LP の取得は 1 件ずつ */
+  private readonly lpLimit = pLimit(1);
   private readonly jobs = new Set<Promise<void>>();
   /** 受け付けたがまだ結果を返していない審査（停止時に「中断」と知らせるため） */
   private readonly inFlight = new Map<string, { channel: string; ackTs: string; msg: () => SlackMessage }>();
@@ -122,7 +133,7 @@ export class ReviewHandler {
       ? [...others, current]
       : [...others.filter((m) => m.ts === msg.threadTs), current];
     const material = resolveMaterial(userMessages, config.triggerKeywords, msg.botUserId);
-    if (material.files.length === 0 && !material.copy && material.categorySpec === null && material.productSpec === null) {
+    if (material.files.length === 0 && !material.copy && material.lpUrls.length === 0 && material.categorySpec === null && material.productSpec === null) {
       await slack.post(msg.channelId, simpleMessage(`審査する画像・コピーが見つかりませんでした。\n${HELP_TEXT}`), rootTs);
       return;
     }
@@ -158,9 +169,10 @@ export class ReviewHandler {
 
     const revisionNo = state.rounds + 1;
     const target = describeTarget(resolved);
+    const counts = this.expectedCounts(material);
     const ackTs = await slack.post(
       msg.channelId,
-      ackMessage({ revisionNo, target, imageCount: material.files.length, hasCopy: !!material.copy, notes: resolved.notes, failures: [], stage: '審査待ち' }),
+      ackMessage({ revisionNo, target, counts, hasCopy: !!material.copy, notes: resolved.notes, failures: [], stage: '審査待ち' }),
       rootTs,
     );
 
@@ -170,7 +182,7 @@ export class ReviewHandler {
         channel: msg.channelId,
         ackTs,
         msg: () =>
-          ackMessage({ revisionNo, target, imageCount: material.files.length, hasCopy: !!material.copy, notes: resolved.notes, failures: [], stage: INTERRUPTED }),
+          ackMessage({ revisionNo, target, counts, hasCopy: !!material.copy, notes: resolved.notes, failures: [], stage: INTERRUPTED }),
       });
     }
     const job = this.limit(async () => {
@@ -206,6 +218,18 @@ export class ReviewHandler {
     return this.jobs.size;
   }
 
+  /** 受付時点で見込める素材の数（取り込み後に実数で書き換える） */
+  private expectedCounts(material: ReturnType<typeof resolveMaterial>): MaterialCounts {
+    const videoEnabled = !!this.deps.config.video && !!this.deps.video;
+    const videos = videoEnabled ? material.files.filter((f) => (ALLOWED_VIDEO_TYPES as readonly string[]).includes(f.mimetype ?? '')).length : 0;
+    const images = material.files.filter((f) => (ALLOWED_IMAGE_TYPES as readonly string[]).includes(f.mimetype ?? '')).length;
+    return { images, videos, lps: Math.min(material.lpUrls.length, this.lpCapacity()) };
+  }
+
+  private lpCapacity(): number {
+    return this.deps.lp ? this.deps.config.maxLpUrls : 0;
+  }
+
   private async runReview(p: {
     msg: IncomingMessage;
     rootTs: string;
@@ -218,23 +242,50 @@ export class ReviewHandler {
   }): Promise<void> {
     const { slack, config, logger } = this.deps;
     const { msg, rootTs, ackTs } = p;
-    const updateAck = async (stage: string, failures: string[] = [], imageCount = p.material.files.length) => {
-      const m = ackMessage({ revisionNo: p.revisionNo, target: p.target, imageCount, hasCopy: !!p.material.copy, notes: p.resolved.notes, failures, stage });
+    const notes = [...p.resolved.notes];
+    const failures: string[] = [];
+    let counts = this.expectedCounts(p.material);
+    const updateAck = async (stage: string) => {
+      const m = ackMessage({ revisionNo: p.revisionNo, target: p.target, counts, hasCopy: !!p.material.copy, notes, failures, stage });
       if (ackTs) await slack.update(msg.channelId, ackTs, m).catch((e) => logger.warn({ err: String(e) }, 'failed to update ack'));
     };
 
     try {
-      const { images, failures } = await downloadImages(p.material.files, {
+      if (counts.videos > 0 || counts.lps > 0) await updateAck('⏳ 動画・LP を取り込んでいます');
+      const downloaded = await downloadMaterials(p.material.files, {
         botToken: config.botToken,
-        maxBytes: config.maxFileBytes,
-        maxFiles: config.maxFiles,
+        image: config.image,
+        video: config.video && this.deps.video ? { ...config.video, processor: this.deps.video } : null,
         ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {}),
       });
-      if (images.length === 0 && !p.material.copy) {
-        await updateAck('❌ 審査できる素材がありません。画像（PNG/JPEG/WebP/GIF）を添付するか、本文に広告コピーを書いてください。', failures, 0);
+      const { images, videos } = downloaded;
+      failures.push(...downloaded.failures);
+      notes.push(...downloaded.notes);
+
+      if (p.material.lpUrls.length > 0 && this.lpCapacity() === 0) {
+        notes.push('LP の取得が設定されていないため、本文の URL は審査していません（管理者に連絡してください）。');
+      } else if (p.material.lpUrls.length > this.lpCapacity()) {
+        notes.push(`1回の依頼で審査できる LP は ${this.lpCapacity()} 件までのため、先頭の ${this.lpCapacity()} 件だけを審査します。`);
+      }
+      const lps: LpInput[] = [];
+      for (const [i, url] of p.material.lpUrls.slice(0, this.lpCapacity()).entries()) {
+        const label = `LP${i + 1}`;
+        try {
+          const r = await this.lpLimit(() => this.deps.lp!.capture(url, label));
+          lps.push(r.lp);
+          notes.push(...r.notes);
+        } catch (e) {
+          if (!(e instanceof UserFacingError)) logger.error({ err: e instanceof Error ? e.message : String(e) }, 'lp capture failed');
+          failures.push(e instanceof UserFacingError ? e.message : `${label}: LP を取得できませんでした。`);
+        }
+      }
+      counts = { images: images.length, videos: videos.length, lps: lps.length };
+
+      if (images.length === 0 && videos.length === 0 && lps.length === 0 && !p.material.copy) {
+        await updateAck('❌ 審査できる素材がありません。画像・動画を添付するか、LP の URL か広告コピーを本文に書いてください。');
         return;
       }
-      await updateAck('⏳ AI が審査しています（1〜3分）', failures, images.length);
+      await updateAck('⏳ AI が審査しています（1〜3分）');
 
       const r = p.resolved;
       const context: ReviewContext = {
@@ -246,12 +297,12 @@ export class ReviewHandler {
         cases: r.client?.cases ?? [],
         lawDocuments: this.deps.law.select(r.category?.code ?? null, config.maxLawDocuments),
       };
-      const out = await this.deps.reviewer.run({ copyText: p.material.copy, images, context, previous: p.previous });
+      const out = await this.deps.reviewer.run({ copyText: p.material.copy, images, videos, lps, context, previous: p.previous });
 
       for (const m of buildResultMessages(out, { revisionNo: p.revisionNo, target: p.target })) {
         await slack.post(msg.channelId, m, rootTs);
       }
-      await updateAck(`✅ 審査が完了しました（${Math.round(out.durationMs / 1000)}秒）`, failures, images.length);
+      await updateAck(`✅ 審査が完了しました（${Math.round(out.durationMs / 1000)}秒）`);
 
       await this.deps.reviewLog
         .append({
@@ -264,6 +315,8 @@ export class ReviewHandler {
           category: r.category?.code ?? null,
           media: r.media,
           images: images.length,
+          videos: videos.map((v) => ({ seconds: Math.round(v.durationSec), frames: v.frames.length, audio: v.audio.status })),
+          lps: lps.length,
           overall_risk: out.result.overall_risk,
           findings: out.result.findings.map((f, i) => ({ seq: i + 1, risk: f.risk, issue_type: f.issue_type, location: f.location, quoted_text: f.quoted_text })),
           law_documents: out.lawDocumentKeys,

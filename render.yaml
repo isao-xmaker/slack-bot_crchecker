@@ -3,21 +3,19 @@
 services:
   - type: worker
     name: creative-compliance-bot
-    runtime: node
-    # 永続ディスクは有料プランのみ。最小プラン（0.5 CPU / 512MB）で十分
-    plan: 0.5c-512mb
+    # LP の取得に Chromium、動画の処理に ffmpeg が要るため Dockerfile でイメージを作る
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # Chromium がメモリを使うため 1 CPU / 2GB（512MB では LP の取得中に落ちる）
+    plan: 1c-2g
     # 1台だけで動かす（ディスク付きのサービスは複数台にできない。重複排除と審査待ちをメモリで持つ前提とも一致）
     numInstances: 1
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
     # 審査ログ・フィードバックログと、自動更新した Slack の App-Level Token を保存する
     disk:
       name: crcheck-data
       mountPath: /var/data
       sizeGB: 1
     envVars:
-      - key: NODE_VERSION
-        value: "22"
       - key: DATA_DIR
         value: /var/data
       # クライアント設定は Secret Files（channels.yml, client-<id>.yml）に置く。リポジトリには入れない
@@ -32,6 +30,12 @@ services:
         value: 薬事チェック,薬機チェック,景表チェック,審査お願い
       - key: LOG_LEVEL
         value: info
+      # 動画の音声の文字起こし。社内確認（OpenAI への音声の送信）が済んだら openai にし、OPENAI_API_KEY を入れる
+      - key: TRANSCRIBE_PROVIDER
+        value: none
+      # LP はスマートフォン表示で撮影する（パソコン表示にする場合は desktop）
+      - key: LP_VIEWPORT
+        value: mobile
       # 以下は作成時に Render の画面で入力する（リポジトリには書かない）
       - key: SLACK_BOT_TOKEN
         sync: false
@@ -48,4 +52,6 @@ services:
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: SLACK_REVIEW_CHANNEL_IDS
+        sync: false
+      - key: OPENAI_API_KEY
         sync: false

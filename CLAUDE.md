@@ -4,7 +4,7 @@
 
 構想: `docs/concept.md` ／ 設計: `docs/*.md` ／ 導入手順: `docs/getting-started.md` ／ 利用者向けの使い方: `docs/usage.md`（依頼の仕方や表示文言を変えたら更新する）。変更前に該当する設計書を読み、設計を変えたら設計書も更新する。
 
-現在は **Slack と Claude API だけで動く簡単版**（DB なし）。前回の審査結果は Slack のスレッドから読み返し、クライアント情報は `config/` の YAML、法令資料は `knowledge/`（→ Files API）、ログは `data/*.jsonl`。
+現在は **Slack と Claude API で動く簡単版**（DB なし）。前回の審査結果は Slack のスレッドから読み返し、クライアント情報は `config/` の YAML、法令資料は `knowledge/`（→ Files API）、ログは `data/*.jsonl`。動画は `src/media/`（ffmpeg、音声は任意で OpenAI の文字起こし）、LP は `src/lp/`（Playwright + Chromium）。本番は `Dockerfile`（Render）。
 
 ## コマンド
 
@@ -26,6 +26,7 @@
 - 構造化出力のスキーマ（`src/review/schema.ts`）は出力の形を一定にするため、任意項目は `.optional()` ではなく `.nullable()` にする（`tests/schema.test.ts` が検証）。
 - 設定ファイルの項目を変えるときは `src/knowledge/clientConfig.ts` のスキーマ、`config/*.example.yml`（`tests/config.test.ts` が読み込めることを検証）、`docs/knowledge.md` を合わせて更新する。
 - Bot の結果メッセージの block_id（`rv_head` / `rv_f_<番号>` など、`src/slack/blocks/result.ts` の `BLOCK`）は再審査で前回結果を読み返す目印。変えるときは `src/slack/thread.ts` も合わせる。
-- 外部 URL を取得する処理を追加する場合は `docs/security-operations.md` の SSRF 対策に従う。
+- 外部 URL を取得する処理は `src/lp/netguard.ts`（`guardedFetch`）を通す（`docs/security-operations.md` の SSRF 対策）。LP のブラウザ通信も route で中継して検証している。テスト用の `policy` を本番コードで使わない。
+- `package.json` の `playwright` の版を変えたら、`Dockerfile` の `FROM mcr.microsoft.com/playwright:v<版>-noble` も揃える。
 - Slack の権限を増やす場合は `slack/manifest.yml` と `docs/slack-app-setup.md` の表を更新し、理由を書く。
 - 機密: `.env`、`config/` の実ファイル（`*.example.yml` 以外）、`data/`、クライアント資料、未公開クリエイティブをコミットしない。

@@ -50,6 +50,27 @@ const EnvSchema = z.object({
   // 1リクエストの画像が 20 枚を超えると解像度の上限が厳しくなるため 20 枚まで
   MAX_FILES_PER_REQUEST: z.coerce.number().int().min(1).max(20).default(10),
   EXTERNAL_AI_SENDING_APPROVED: bool,
+
+  /** 動画：1回の依頼で受け付ける本数（0 なら動画は扱わない） */
+  MAX_VIDEOS_PER_REQUEST: z.coerce.number().int().min(0).max(5).default(2),
+  VIDEO_MAX_SIZE_MB: z.coerce.number().positive().max(1000).default(200),
+  VIDEO_MAX_SECONDS: z.coerce.number().int().min(1).max(600).default(180),
+  /** 動画1本から切り出すコマの上限（先頭と末尾を含めて均等に。1秒より細かくはしない） */
+  VIDEO_MAX_FRAMES: z.coerce.number().int().min(1).max(60).default(24),
+  FFMPEG_PATH: z.string().min(1).default('ffmpeg'),
+  /** 音声の文字起こし。none なら動画のナレーションは審査しない（社内確認のうえで openai にする） */
+  TRANSCRIBE_PROVIDER: z.enum(['none', 'openai']).default('none'),
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  TRANSCRIBE_MODEL: z.string().min(1).default('gpt-transcribe'),
+
+  /** LP：1回の依頼で取得する URL の上限（0 なら LP は扱わない） */
+  MAX_LP_URLS: z.coerce.number().int().min(0).max(3).default(2),
+  /** LP を開く画面（SNS 広告の遷移先はスマートフォン表示が多いため既定は mobile） */
+  LP_VIEWPORT: z.enum(['mobile', 'desktop']).default('mobile'),
+  LP_MAX_SCREENSHOTS: z.coerce.number().int().min(1).max(40).default(20),
+  LP_MAX_TEXT_CHARS: z.coerce.number().int().min(1000).max(200_000).default(40_000),
+  /** Chromium の実行ファイル（未指定なら Playwright がインストールしたもの） */
+  CHROMIUM_PATH: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 
@@ -82,6 +103,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
         throw new Error('SLACK_APP_REFRESH_TOKEN は xoxe-1- で始まる Refresh Token を設定してください。');
       }
     }
+  }
+  if (env.TRANSCRIBE_PROVIDER === 'openai' && !env.OPENAI_API_KEY) {
+    throw new Error('TRANSCRIBE_PROVIDER=openai の場合は OPENAI_API_KEY が必要です（動画の音声の文字起こしに使います）。');
   }
   return {
     ...env,

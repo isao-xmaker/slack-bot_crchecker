@@ -4,6 +4,10 @@ import { loadEnv } from './config/env.js';
 import { anthropicFilesApi } from './knowledge/anthropicFiles.js';
 import { loadConfig } from './knowledge/clientConfig.js';
 import { LawLibrary } from './knowledge/lawLibrary.js';
+import { PlaywrightLpCapturer } from './lp/capture.js';
+import { runFfmpeg } from './media/ffmpeg.js';
+import { OpenAiTranscriber } from './media/transcribe.js';
+import { VideoProcessor } from './media/video.js';
 import { ClaudeLlmClient } from './review/llm.js';
 import { Reviewer } from './review/reviewer.js';
 import { WebClient } from '@slack/web-api';
@@ -61,19 +65,60 @@ async function main() {
   const law = new LawLibrary(env.KNOWLEDGE_DIR, anthropicFilesApi(anthropic), logger);
   await law.sync().catch((e) => logger.error({ err: e instanceof Error ? e.message : String(e) }, '法令資料の同期に失敗しました。資料なしで審査します'));
 
+  // 動画：ffmpeg が使えるときだけ有効にする（使えなければ画像・コピー・LP だけで動く）
+  let video: VideoProcessor | null = null;
+  if (env.MAX_VIDEOS_PER_REQUEST > 0) {
+    const ok = await runFfmpeg(env.FFMPEG_PATH, ['-version'], 10_000).then((r) => r.code === 0).catch(() => false);
+    if (ok) {
+      const transcriber =
+        env.TRANSCRIBE_PROVIDER === 'openai'
+          ? new OpenAiTranscriber({ apiKey: env.OPENAI_API_KEY!, model: env.TRANSCRIBE_MODEL, language: 'ja' })
+          : null;
+      video = new VideoProcessor(
+        { ffmpegPath: env.FFMPEG_PATH, maxSeconds: env.VIDEO_MAX_SECONDS, maxFrames: env.VIDEO_MAX_FRAMES, frameLongEdge: 1280, transcriber },
+        logger,
+      );
+      if (!transcriber) logger.warn('TRANSCRIBE_PROVIDER=none のため、動画のナレーション（音声）は審査しません');
+    } else {
+      logger.warn({ ffmpeg: env.FFMPEG_PATH }, 'ffmpeg が見つからないため、動画は受け付けません（ffmpeg をインストールするか FFMPEG_PATH を設定してください）');
+    }
+  }
+
+  // LP：ヘッドレスブラウザ（Chromium）が起動できるときだけ有効にする
+  let lp: PlaywrightLpCapturer | null = null;
+  if (env.MAX_LP_URLS > 0) {
+    try {
+      const { chromium } = await import('playwright');
+      const b = await chromium.launch(env.CHROMIUM_PATH ? { executablePath: env.CHROMIUM_PATH } : {});
+      await b.close();
+      lp = new PlaywrightLpCapturer(
+        { viewport: env.LP_VIEWPORT, maxScreenshots: env.LP_MAX_SCREENSHOTS, maxTextChars: env.LP_MAX_TEXT_CHARS, chromiumPath: env.CHROMIUM_PATH },
+        logger,
+      );
+    } catch (e) {
+      logger.warn(
+        { err: e instanceof Error ? e.message.split('\n')[0] : String(e) },
+        'Chromium を起動できないため、LP は受け付けません（npx playwright install chromium を実行するか CHROMIUM_PATH を設定してください）',
+      );
+    }
+  }
+
   const handler = new ReviewHandler({
     slack,
     reviewer: new Reviewer(new ClaudeLlmClient(env.ANTHROPIC_API_KEY), { model: env.CLAUDE_MODEL, effort: env.CLAUDE_EFFORT }),
     loadConfig: () => loadConfig(env.CONFIG_DIR),
     law,
     reviewLog: new JsonlWriter(join(env.DATA_DIR, 'reviews.jsonl')),
+    video,
+    lp,
     config: {
       reviewChannelIds: env.SLACK_REVIEW_CHANNEL_IDS,
       triggerKeywords: env.SLACK_TRIGGER_KEYWORDS,
       externalAiApproved: env.EXTERNAL_AI_SENDING_APPROVED,
       botToken: env.SLACK_BOT_TOKEN,
-      maxFileBytes: env.maxFileSizeBytes,
-      maxFiles: env.MAX_FILES_PER_REQUEST,
+      image: { maxBytes: env.maxFileSizeBytes, maxCount: env.MAX_FILES_PER_REQUEST },
+      video: video ? { maxBytes: Math.floor(env.VIDEO_MAX_SIZE_MB * 1024 * 1024), maxCount: env.MAX_VIDEOS_PER_REQUEST } : null,
+      maxLpUrls: lp ? env.MAX_LP_URLS : 0,
       maxLawDocuments: env.MAX_LAW_DOCUMENTS,
       concurrency: env.REVIEW_CONCURRENCY,
     },
@@ -87,7 +132,13 @@ async function main() {
 
   await app.start();
   logger.info(
-    { model: env.CLAUDE_MODEL, effort: env.CLAUDE_EFFORT, lawDocuments: law.count, socketMode: env.SLACK_SOCKET_MODE, port: env.SLACK_SOCKET_MODE ? undefined : env.PORT },
+    {
+      model: env.CLAUDE_MODEL,
+      effort: env.CLAUDE_EFFORT,
+      lawDocuments: law.count,
+      video: video ? (env.TRANSCRIBE_PROVIDER === 'openai' ? `on（音声: ${env.TRANSCRIBE_MODEL}）` : 'on（音声なし）') : 'off',
+      lp: lp ? `on（${env.LP_VIEWPORT}）` : 'off',
+      socketMode: env.SLACK_SOCKET_MODE, port: env.SLACK_SOCKET_MODE ? undefined : env.PORT },
     '⚡️ creative compliance bot started',
   );
   if (!env.EXTERNAL_AI_SENDING_APPROVED) {

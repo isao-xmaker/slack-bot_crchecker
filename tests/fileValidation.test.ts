@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSlackFileUrl, screenSlackFiles, sniffImageType } from '../src/slack/fileValidation.js';
+import { isSlackFileUrl, screenSlackFiles, sniffImageType, sniffVideoType } from '../src/slack/fileValidation.js';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
@@ -48,12 +48,50 @@ describe('screenSlackFiles', () => {
         { id: 'F4', name: 'd.png', mimetype: 'image/png', size: 100 },
         { id: 'F5', name: 'e.png', mimetype: 'image/png', size: 100 },
       ],
-      { maxBytes: 1000, maxFiles: 2 },
+      { image: { maxBytes: 1000, maxCount: 2 }, video: null },
     );
-    expect(r.accepted.map((f) => f.id)).toEqual(['F1', 'F4']);
+    expect(r.accepted.map((f) => f.file.id)).toEqual(['F1', 'F4']);
     expect(r.rejected.map((x) => x.file.id)).toEqual(['F2', 'F3', 'F5']);
     expect(r.rejected[0]!.reason).toContain('未対応の形式');
     expect(r.rejected[1]!.reason).toContain('上限');
     expect(r.rejected[2]!.reason).toContain('2 枚まで');
+  });
+});
+
+describe('動画の受け付け', () => {
+  const MP4 = new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]);
+  const MOV = new Uint8Array([0, 0, 0, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, 0, 0, 0, 0]);
+  const WEBM = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]);
+
+  it('実バイトから動画形式を判定する', () => {
+    expect(sniffVideoType(MP4)).toBe('video/mp4');
+    expect(sniffVideoType(MOV)).toBe('video/quicktime');
+    expect(sniffVideoType(WEBM)).toBe('video/webm');
+    expect(sniffVideoType(PNG)).toBeNull();
+    expect(sniffVideoType(HTML)).toBeNull();
+  });
+
+  it('画像と動画をそれぞれの上限で判定する', () => {
+    const r = screenSlackFiles(
+      [
+        { id: 'V1', name: 'a.mp4', mimetype: 'video/mp4', size: 5000 },
+        { id: 'V2', name: 'b.mov', mimetype: 'video/quicktime', size: 50_000 },
+        { id: 'I1', name: 'c.png', mimetype: 'image/png', size: 100 },
+        { id: 'V3', name: 'd.webm', mimetype: 'video/webm', size: 100 },
+      ],
+      { image: { maxBytes: 1000, maxCount: 5 }, video: { maxBytes: 10_000, maxCount: 1 } },
+    );
+    expect(r.accepted.map((a) => [a.file.id, a.kind])).toEqual([
+      ['V1', 'video'],
+      ['I1', 'image'],
+    ]);
+    expect(r.rejected[0]!.reason).toContain('動画のファイルサイズが上限');
+    expect(r.rejected[1]!.reason).toContain('1 本まで');
+  });
+
+  it('動画が無効な設定では、動画を未対応の形式として断る', () => {
+    const r = screenSlackFiles([{ id: 'V1', name: 'a.mp4', mimetype: 'video/mp4', size: 10 }], { image: { maxBytes: 1000, maxCount: 5 }, video: null });
+    expect(r.rejected[0]!.reason).toContain('未対応の形式');
+    expect(r.rejected[0]!.reason).not.toContain('MP4');
   });
 });
