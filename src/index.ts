@@ -5,7 +5,9 @@ import { anthropicFilesApi } from './knowledge/anthropicFiles.js';
 import { loadConfig } from './knowledge/clientConfig.js';
 import { LawLibrary } from './knowledge/lawLibrary.js';
 import { PlaywrightLpCapturer } from './lp/capture.js';
-import { runFfmpeg } from './media/ffmpeg.js';
+import { announce } from './announce/announcer.js';
+import { loadReleaseNotes, USAGE_URL } from './announce/releaseNotes.js';
+import { chromiumAvailable, ffmpegAvailable } from './features.js';
 import { OpenAiTranscriber } from './media/transcribe.js';
 import { VideoProcessor } from './media/video.js';
 import { ClaudeLlmClient } from './review/llm.js';
@@ -68,8 +70,7 @@ async function main() {
   // 動画：ffmpeg が使えるときだけ有効にする（使えなければ画像・コピー・LP だけで動く）
   let video: VideoProcessor | null = null;
   if (env.MAX_VIDEOS_PER_REQUEST > 0) {
-    const ok = await runFfmpeg(env.FFMPEG_PATH, ['-version'], 10_000).then((r) => r.code === 0).catch(() => false);
-    if (ok) {
+    if (await ffmpegAvailable(env.FFMPEG_PATH)) {
       const transcriber =
         env.TRANSCRIBE_PROVIDER === 'openai'
           ? new OpenAiTranscriber({ apiKey: env.OPENAI_API_KEY!, model: env.TRANSCRIBE_MODEL, language: 'ja' })
@@ -87,17 +88,15 @@ async function main() {
   // LP：ヘッドレスブラウザ（Chromium）が起動できるときだけ有効にする
   let lp: PlaywrightLpCapturer | null = null;
   if (env.MAX_LP_URLS > 0) {
-    try {
-      const { chromium } = await import('playwright');
-      const b = await chromium.launch(env.CHROMIUM_PATH ? { executablePath: env.CHROMIUM_PATH } : {});
-      await b.close();
+    const chromium = await chromiumAvailable(env.CHROMIUM_PATH);
+    if (chromium.ok) {
       lp = new PlaywrightLpCapturer(
         { viewport: env.LP_VIEWPORT, maxScreenshots: env.LP_MAX_SCREENSHOTS, maxTextChars: env.LP_MAX_TEXT_CHARS, chromiumPath: env.CHROMIUM_PATH },
         logger,
       );
-    } catch (e) {
+    } else {
       logger.warn(
-        { err: e instanceof Error ? e.message.split('\n')[0] : String(e) },
+        { err: chromium.reason },
         'Chromium を起動できないため、LP は受け付けません（npx playwright install chromium を実行するか CHROMIUM_PATH を設定してください）',
       );
     }
@@ -143,6 +142,26 @@ async function main() {
   );
   if (!env.EXTERNAL_AI_SENDING_APPROVED) {
     logger.warn('EXTERNAL_AI_SENDING_APPROVED=false のため、審査依頼には「実行できません」と返します');
+  }
+
+  // release-notes/ の新しいお知らせを、Bot が参加しているチャンネルに投稿する（各チャンネル 1 回だけ。失敗しても動作は続ける）
+  if (env.ANNOUNCE_UPDATES) {
+    void (async () => {
+      const r = await announce(
+        slack,
+        {
+          notes: loadReleaseNotes(env.RELEASE_NOTES_DIR),
+          features: { review: env.EXTERNAL_AI_SENDING_APPROVED, video: !!video, lp: !!lp, transcription: !!video && env.TRANSCRIBE_PROVIDER !== 'none' },
+          maxAgeDays: env.ANNOUNCE_MAX_AGE_DAYS,
+          fallbackChannels: [...env.SLACK_REVIEW_CHANNEL_IDS, ...Object.keys(initial.channels)],
+          usageUrl: USAGE_URL,
+        },
+        logger,
+      );
+      if (r.posted.length + r.failed.length + r.skipped.length > 0) {
+        logger.info({ posted: r.posted, failed: r.failed, skipped: r.skipped }, 'announcements');
+      }
+    })().catch((e) => logger.error({ err: e instanceof Error ? e.message : String(e) }, 'お知らせの投稿に失敗しました'));
   }
 
   let stopping = false;

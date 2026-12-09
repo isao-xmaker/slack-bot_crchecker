@@ -48,4 +48,9 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...base, TRANSCRIBE_PROVIDER: 'openai' })).toThrow('OPENAI_API_KEY');
     expect(loadEnv({ ...base, TRANSCRIBE_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-x' }).TRANSCRIBE_PROVIDER).toBe('openai');
   });
+  it('お知らせの投稿は既定で有効、明示的に false にしたときだけ止める', () => {
+    expect(loadEnv(base).ANNOUNCE_UPDATES).toBe(true);
+    expect(loadEnv({ ...base, ANNOUNCE_UPDATES: 'false' }).ANNOUNCE_UPDATES).toBe(false);
+    expect(loadEnv({ ...base, ANNOUNCE_UPDATES: 'true' }).ANNOUNCE_UPDATES).toBe(true);
+  });
 });

@@ -69,6 +69,14 @@ const EnvSchema = z.object({
   LP_VIEWPORT: z.enum(['mobile', 'desktop']).default('mobile'),
   LP_MAX_SCREENSHOTS: z.coerce.number().int().min(1).max(40).default(20),
   LP_MAX_TEXT_CHARS: z.coerce.number().int().min(1000).max(200_000).default(40_000),
+  /** 起動時に release-notes/ のお知らせを参加チャンネルに投稿する（false で無効） */
+  ANNOUNCE_UPDATES: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim() === '' || v!.toLowerCase() === 'true'),
+  /** この日数より前のお知らせは投稿しない（新しい環境で古いお知らせを流さないため） */
+  ANNOUNCE_MAX_AGE_DAYS: z.coerce.number().int().min(0).max(365).default(14),
+  RELEASE_NOTES_DIR: z.string().min(1).default('release-notes'),
   /** Chromium の実行ファイル（未指定なら Playwright がインストールしたもの） */
   CHROMIUM_PATH: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),

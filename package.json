@@ -14,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "knowledge:sync": "tsx --env-file-if-exists=.env scripts/sync-knowledge.ts"
+    "knowledge:sync": "tsx --env-file-if-exists=.env scripts/sync-knowledge.ts",
+    "announce": "tsx --env-file-if-exists=.env scripts/announce.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

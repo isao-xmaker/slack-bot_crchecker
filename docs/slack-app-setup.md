@@ -41,7 +41,15 @@
 | `channels:history` | 公開チャンネルの投稿（審査依頼・修正版）を受け取り、スレッドを読む（前回結果・素材） | `message.channels` イベント、`conversations.replies` |
 | `groups:history` | 非公開チャンネルで同上 | `message.groups` イベント、`conversations.replies` |
 | `chat:write` | スレッドへの結果返信、受付メッセージの進捗更新、エフェメラル通知 | `chat.postMessage` / `chat.update` / `chat.postEphemeral` |
-| `files:read` | 添付画像の取得 | `url_private_download` の取得 |
+| `files:read` | 添付画像・動画の取得 | `url_private_download` の取得 |
+| `channels:read` | お知らせ（`release-notes/`）の投稿先として、Bot が参加している公開チャンネルを調べる | `users.conversations` |
+| `groups:read` | 同上（非公開チャンネル） | `users.conversations` |
+
+`channels:read` / `groups:read` は、お知らせを「Bot が参加しているチャンネル」に流すためのものです。付けていない場合、お知らせは `SLACK_REVIEW_CHANNEL_IDS` と `config/channels.yml` に書いたチャンネルにだけ投稿します。お知らせを投稿済みかどうかは、`channels:history` / `groups:history` でチャンネルの直近の投稿を見て判定します（`conversations.history`）。
+
+### あとから権限を追加するとき
+
+作成済みのアプリに権限を足す場合は、https://api.slack.com/apps → アプリ → **OAuth & Permissions** → **Bot Token Scopes** で追加し、ページ上部に出る **Reinstall to Workspace** を押します。Bot Token（`xoxb-`）は通常変わりませんが、変わった場合は `.env`（Render では Environment）の `SLACK_BOT_TOKEN` を新しい値にしてください。
 
 ### 付けていない権限と理由
 
@@ -50,7 +58,7 @@
 | `app_mentions:read` | メンションは `message` イベントの本文（`<@BOT>`）で判定するため不要。両方購読すると二重に発火する |
 | `files:write` | 画像をスレッドに再アップロードしない |
 | `commands` | スラッシュコマンドは使わない（依頼はメッセージ、設定は `config/` の YAML）。簡単版への移行で削除 |
-| `users:read` / `channels:read` | ユーザー名・チャンネル名は `<@U...>` 表記で足りる |
+| `users:read` | ユーザー名は `<@U...>` 表記で足りる |
 | `reactions:write` | 進捗は受付メッセージの更新で表示 |
 | `im:history` 等 | DM での依頼は受け付けない（審査履歴をチャンネルで共有するため） |
 

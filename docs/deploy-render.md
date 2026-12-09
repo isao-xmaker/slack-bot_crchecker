@@ -123,6 +123,7 @@ Logs の起動メッセージが `video: "on（音声: gpt-transcribe）"` に�
 | ログを見る | **Logs** 画面 |
 | 審査ログ・フィードバックを見る | **Shell** 画面で `cat /var/data/feedback.jsonl` や `tail -n 20 /var/data/reviews.jsonl` |
 | 法令資料を追加する | `knowledge/` に資料と `documents.json` を追加してコミット・push（起動時に自動でアップロードされる） |
+| アップデート情報を流す | `release-notes/` にお知らせを追加してコミット・push。デプロイ後の起動時に、Bot が参加しているチャンネルへ1回ずつ投稿される（Logs に `announcements`） |
 
 ### デプロイ中の動作
 

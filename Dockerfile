@@ -18,7 +18,8 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-# 法令・ガイドライン資料（公開資料）。クライアント設定は含めない（Secret Files で渡す）
+# 法令・ガイドライン資料（公開資料）とお知らせ。クライアント設定は含めない（Secret Files で渡す）
 COPY knowledge ./knowledge
+COPY release-notes ./release-notes
 
 CMD ["node", "--env-file-if-exists=.env", "dist/index.js"]

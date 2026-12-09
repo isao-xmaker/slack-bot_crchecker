@@ -27,6 +27,7 @@
 - 設定ファイルの項目を変えるときは `src/knowledge/clientConfig.ts` のスキーマ、`config/*.example.yml`（`tests/config.test.ts` が読み込めることを検証）、`docs/knowledge.md` を合わせて更新する。
 - Bot の結果メッセージの block_id（`rv_head` / `rv_f_<番号>` など、`src/slack/blocks/result.ts` の `BLOCK`）は再審査で前回結果を読み返す目印。変えるときは `src/slack/thread.ts` も合わせる。
 - 外部 URL を取得する処理は `src/lp/netguard.ts`（`guardedFetch`）を通す（`docs/security-operations.md` の SSRF 対策）。LP のブラウザ通信も route で中継して検証している。テスト用の `policy` を本番コードで使わない。
+- 利用者に影響する変更（新機能・依頼の仕方の変更）を入れたら、`release-notes/YYYY-MM-DD-<名前>.md` にお知らせを書く（起動時に参加チャンネルへ投稿される。書き方は `release-notes/README.md`）。全チャンネルに出るので、クライアント名などは書かない。
 - `package.json` の `playwright` の版を変えたら、`Dockerfile` の `FROM mcr.microsoft.com/playwright:v<版>-noble` も揃える。
 - Slack の権限を増やす場合は `slack/manifest.yml` と `docs/slack-app-setup.md` の表を更新し、理由を書く。
 - 機密: `.env`、`config/` の実ファイル（`*.example.yml` 以外）、`data/`、クライアント資料、未公開クリエイティブをコミットしない。

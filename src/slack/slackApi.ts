@@ -50,6 +50,35 @@ export class WebClientSlackApi implements SlackApi {
   async ephemeral(channel: string, user: string, text: string, threadTs?: string) {
     await this.client.chat.postEphemeral({ channel, user, text, ...(threadTs ? { thread_ts: threadTs } : {}) });
   }
+
+  /** Bot が参加しているチャンネル（お知らせの投稿先）。channels:read / groups:read がなければ null */
+  async memberChannels(): Promise<string[] | null> {
+    const out: string[] = [];
+    let cursor: string | undefined;
+    try {
+      for (let page = 0; page < 20; page++) {
+        const res = await this.client.users.conversations({
+          types: 'public_channel,private_channel',
+          exclude_archived: true,
+          limit: 200,
+          ...(cursor ? { cursor } : {}),
+        });
+        for (const c of res.channels ?? []) if (c.id) out.push(c.id);
+        cursor = res.response_metadata?.next_cursor || undefined;
+        if (!cursor) break;
+      }
+    } catch (e) {
+      if ((e as { data?: { error?: string } }).data?.error === 'missing_scope') return null;
+      throw e;
+    }
+    return out;
+  }
+
+  /** チャンネルの直近の投稿に含まれる block_id（お知らせを投稿済みか調べる） */
+  async recentBlockIds(channel: string): Promise<string[]> {
+    const res = await this.client.conversations.history({ channel, limit: 200 });
+    return (res.messages ?? []).flatMap((m) => (m.blocks ?? []).flatMap((b) => (b.block_id ? [b.block_id] : [])));
+  }
 }
 
 export function toFileMeta(f: {

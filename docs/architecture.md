@@ -67,6 +67,7 @@ Bot が関わったスレッドへの返信は、画像付き・「再審査」�
 | `src/slack/thread.ts` | スレッドから前回結果・素材・指定を取り出す |
 | `src/slack/files.ts` / `fileValidation.ts` | 画像・動画の取得と検証（Slack 以外の URL は取得しない、実バイトで形式判定） |
 | `src/media/ffmpeg.ts` / `video.ts` / `transcribe.ts` | 動画をコマ画像と音声に分ける、音声の文字起こし（OpenAI） |
+| `src/announce/` | 起動時に `release-notes/` のお知らせを参加チャンネルへ投稿（投稿済みかはチャンネルの履歴の block_id `upd_<id>` で判定） |
 | `src/lp/urls.ts` / `capture.ts` / `netguard.ts` | 本文から LP の URL を取り出す、Chromium で撮影・本文取得、通信の検証（SSRF 対策） |
 | `src/slack/blocks/` | 結果・受付・案内メッセージの Block Kit |
 | `src/slack/feedback.ts` | 指摘へのフィードバックを記録 |

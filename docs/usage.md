@@ -272,5 +272,6 @@ AI が**見逃した**問題に気づいたときは、メニューにないの�
 | フィードバックを見て設定に反映する | `feedback.jsonl` を確認（[knowledge.md](knowledge.md#フィードバックからナレッジへ)） |
 | 法令・ガイドライン資料を追加する | [knowledge/README.md](../knowledge/README.md) |
 | 動画のナレーションの文字起こし・LP の取得を有効にする | [getting-started.md](getting-started.md) の「動画・LP の審査を有効にする」 |
+| アップデート情報をチャンネルに流す | `release-notes/` にお知らせを追加して反映 → Bot の起動時に参加チャンネルへ投稿（[release-notes/README.md](../release-notes/README.md)） |
 
 媒体（Meta、LINE など）は依頼文では指定できません。媒体ごとのルールを使う場合は、媒体ごとにチャンネルを分け、`channels.yml` の `media` を設定してください。
