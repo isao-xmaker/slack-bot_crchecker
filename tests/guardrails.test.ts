@@ -143,3 +143,39 @@ describe('findKeywordHits / normalize', () => {
     expect(findKeywordHits([rule()], [{ where: '本文コピー', text: 'ＮＯ．１獲得' }])).toHaveLength(1);
   });
 });
+
+describe('対応の分担（handling）', () => {
+  const run = (o: Parameters<typeof reviewFinding>[0]) =>
+    applyGuardrails(reviewResult({ findings: [reviewFinding(o)], overall_risk: 'caution' }), ctx()).findings[0]!;
+
+  it('リスク高は、AI がクライアント判断や参考にしていても「修正を推奨」にする', () => {
+    expect(run({ risk: 'high', handling: 'client_decision', client_decision_point: '残すか' }).handling).toBe('revise');
+    expect(run({ risk: 'high', handling: 'reference' }).handling).toBe('revise');
+  });
+
+  it('リスク中は AI の判断（クライアント判断／修正推奨）をそのまま使う', () => {
+    expect(run({ risk: 'caution', handling: 'client_decision', client_decision_point: '調査概要を示せるか' })).toMatchObject({
+      handling: 'client_decision',
+      client_decision_point: '調査概要を示せるか',
+    });
+    expect(run({ risk: 'caution', handling: 'revise' }).handling).toBe('revise');
+  });
+
+  it('判定保留を参考扱いにしない（不足情報をクライアントに確認する）', () => {
+    const f = run({ risk: 'pending', handling: 'reference', missing_info: ['調査の出典'] });
+    expect(f.handling).toBe('client_decision');
+    expect(f.client_decision_point).toContain('調査の出典');
+  });
+
+  it('クライアント判断なのに判断してほしいことが空なら、定型文で補う', () => {
+    expect(run({ risk: 'caution', handling: 'client_decision', client_decision_point: ' ' }).client_decision_point).toContain('ご判断ください');
+  });
+
+  it('禁止キーワードの自動検出は、ルールの重さに応じて修正推奨かクライアント判断にする', () => {
+    const add = (severity: RuleConfig['severity']) =>
+      applyGuardrails(reviewResult({ findings: [], overall_risk: 'low' }), ctx({ rules: [rule({ severity })], copyText: '業界最安値' })).findings[0]!;
+    expect(add('high').handling).toBe('revise');
+    expect(add('caution')).toMatchObject({ handling: 'client_decision', risk: 'caution' });
+    expect(add('caution').client_decision_point).toContain('最安値');
+  });
+});

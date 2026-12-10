@@ -2,7 +2,7 @@ import type { KnownBlock } from '@slack/types';
 import type { ReviewOutput } from '../../review/reviewer.js';
 import type { ReviewFinding } from '../../review/schema.js';
 import { escapeMrkdwn as esc, truncate } from '../../util/text.js';
-import { DISCLAIMER, ISSUE_TYPE_LABEL, LAYER_LABEL, RESOLUTION_LABEL, RISK_LABEL, VERDICT_LABEL } from './labels.js';
+import { DISCLAIMER, HANDLING_LABEL, ISSUE_TYPE_LABEL, LAYER_LABEL, RESOLUTION_LABEL, RISK_LABEL, VERDICT_LABEL } from './labels.js';
 
 export interface SlackMessage {
   text: string;
@@ -32,7 +32,7 @@ export interface ResultMeta {
 
 /**
  * 審査結果を Slack メッセージ群に変換する。
- * 1通目: 総合リスク・総評・全体印象・（再審査時）解消状況・不足情報・指摘一覧
+ * 1通目: 総合リスク・総評・全体印象・（再審査時）解消状況・クライアントに判断を委ねる点・不足情報・指摘一覧
  * 2通目以降: 指摘の詳細（各指摘にフィードバックメニュー付き）
  */
 export function buildResultMessages(out: ReviewOutput, meta: ResultMeta): SlackMessage[] {
@@ -41,20 +41,31 @@ export function buildResultMessages(out: ReviewOutput, meta: ResultMeta): SlackM
   const isRereview = meta.revisionNo > 1;
   const findings = r.findings.map((f, i) => ({ ...f, seq: i + 1 }));
   const counts = { high: 0, caution: 0, low: 0, pending: 0 };
-  for (const f of findings) counts[f.risk] += 1;
+  const byHandling = { revise: 0, client_decision: 0, reference: 0 };
+  for (const f of findings) {
+    counts[f.risk] += 1;
+    byHandling[f.handling] += 1;
+  }
+  const riskCounts = (['high', 'caution', 'low', 'pending'] as const)
+    .filter((k) => k !== 'pending' || counts.pending > 0)
+    .map((k) => `${RISK_LABEL[k].emoji}${RISK_LABEL[k].short} ${counts[k]}`)
+    .join('・');
+  const handlingCounts = (['revise', 'client_decision', 'reference'] as const)
+    .map((k) => `${HANDLING_LABEL[k].emoji}${HANDLING_LABEL[k].label} ${byHandling[k]}`)
+    .join('・');
 
   const head: KnownBlock[] = [
     {
       type: 'header',
       block_id: BLOCK.head,
-      text: { type: 'plain_text', text: `${risk.emoji} 総合リスク：${risk.label}${isRereview ? `（再審査 第${meta.revisionNo}版）` : ''}` },
+      text: { type: 'plain_text', text: `${risk.emoji} 総合：${risk.label}${isRereview ? `（再審査 第${meta.revisionNo}版）` : ''}` },
     },
     {
       type: 'context',
       elements: [
         {
           type: 'mrkdwn',
-          text: `指摘 ${findings.length}件（🔴${counts.high} 🟡${counts.caution} ⚪${counts.pending} 🟢${counts.low}）｜人による確認：${r.requires_human_review ? '*必要*' : '任意'}\n${meta.target}`,
+          text: `指摘 ${findings.length}件（${riskCounts}）｜${handlingCounts}｜人による確認：${r.requires_human_review ? '*必要*' : '任意'}\n${meta.target}`,
         },
       ],
     },
@@ -78,6 +89,22 @@ export function buildResultMessages(out: ReviewOutput, meta: ResultMeta): SlackM
     });
   }
 
+  const forClient = findings.filter((f) => f.handling === 'client_decision' && f.client_decision_point);
+  if (forClient.length > 0) {
+    head.push({
+      type: 'section',
+      block_id: BLOCK.section('client'),
+      text: {
+        type: 'mrkdwn',
+        text: truncate(
+          `*🤝 クライアントにご判断いただきたい点*\n${forClient
+            .map((f) => `• #${f.seq}（${RISK_LABEL[f.risk].label}）${esc(f.client_decision_point!)}`)
+            .join('\n')}`,
+        ),
+      },
+    });
+  }
+
   if (r.missing_info.length > 0) {
     head.push({
       type: 'section',
@@ -95,7 +122,10 @@ export function buildResultMessages(out: ReviewOutput, meta: ResultMeta): SlackM
         findings.length > 0
           ? truncate(
               `*指摘一覧*\n${findings
-                .map((f) => `${RISK_LABEL[f.risk].emoji} #${f.seq} ${esc(f.location)}${f.quoted_text ? `「${esc(truncateInline(f.quoted_text))}」` : ''}`)
+                .map(
+                  (f) =>
+                    `${RISK_LABEL[f.risk].emoji} #${f.seq} ${HANDLING_LABEL[f.handling].emoji} ${esc(f.location)}${f.quoted_text ? `「${esc(truncateInline(f.quoted_text))}」` : ''}`,
+                )
                 .join('\n')}`,
             )
           : '指摘事項はありませんでした。',
@@ -129,6 +159,7 @@ export function buildResultMessages(out: ReviewOutput, meta: ResultMeta): SlackM
 
 function findingBlocks(f: ReviewFinding, seq: number, isRereview: boolean): KnownBlock[] {
   const risk = RISK_LABEL[f.risk];
+  const handling = HANDLING_LABEL[f.handling];
   const tags = [
     ISSUE_TYPE_LABEL[f.issue_type] ?? f.issue_type,
     f.legal_or_operational === 'legal' ? '法的論点' : '表現・運用上の論点',
@@ -137,7 +168,7 @@ function findingBlocks(f: ReviewFinding, seq: number, isRereview: boolean): Know
   ].filter(Boolean);
 
   const lines = [
-    `${risk.emoji} *#${seq} ${risk.label}｜${esc(f.location)}*`,
+    `${risk.emoji} *#${seq} ${risk.label}｜${handling.emoji} ${handling.label}｜${esc(f.location)}*`,
     `_${tags.join(' ／ ')}_`,
     f.quoted_text ? `> ${esc(f.quoted_text).replace(/\n/g, '\n> ')}` : null,
     `*判断理由*：${esc(f.reason)}`,
@@ -160,11 +191,16 @@ function findingBlocks(f: ReviewFinding, seq: number, isRereview: boolean): Know
     },
   ];
 
-  if (f.suggestions.length > 0) {
+  const actions = [
+    f.suggestions.length > 0 ? `*修正案*\n${f.suggestions.map((s) => `• ${esc(s)}`).join('\n')}` : null,
+    f.if_kept ? `*このまま使う場合*：${esc(f.if_kept)}` : null,
+    f.handling === 'client_decision' && f.client_decision_point ? `*🤝 クライアントにご判断いただきたいこと*：${esc(f.client_decision_point)}` : null,
+  ].filter((l): l is string => l !== null);
+  if (actions.length > 0) {
     blocks.push({
       type: 'section',
       block_id: BLOCK.section(`sug_${seq}`),
-      text: { type: 'mrkdwn', text: truncate(`*修正案*\n${f.suggestions.map((s) => `• ${esc(s)}`).join('\n')}`) },
+      text: { type: 'mrkdwn', text: truncate(actions.join('\n')) },
     });
   }
 

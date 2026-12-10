@@ -1,6 +1,6 @@
 import type { RuleConfig } from '../knowledge/clientConfig.js';
 import { findKeywordHits, normalize } from './precheck.js';
-import type { ReviewFinding, ReviewResult, Risk } from './schema.js';
+import type { Handling, ReviewFinding, ReviewResult, Risk } from './schema.js';
 
 const SEVERITY: Record<Exclude<Risk, 'pending'>, number> = { low: 0, caution: 1, high: 2 };
 
@@ -36,6 +36,7 @@ export interface GuardrailContext {
  * - 商材区分が不明なら推測で審査しない → 総合は判定保留（high は残す）
  * - 根拠が一般知識だけの指摘は、その旨を明記して人の確認を必須にする
  * - high / pending / 法的論点があれば人の確認を必須にする
+ * - 対応の分担を整える（high は修正推奨、クライアント判断には判断してほしいことを必ず添える）
  * - 再審査で存在しない前回指摘番号を返した場合は新規扱いにする
  */
 export function applyGuardrails(raw: ReviewResult, ctx: GuardrailContext): ReviewResult {
@@ -48,6 +49,7 @@ export function applyGuardrails(raw: ReviewResult, ctx: GuardrailContext): Revie
     const roles = needsHuman && f.human_reviewer_roles.length === 0 ? ['薬事・法務担当'] : f.human_reviewer_roles;
     return {
       ...f,
+      ...normalizeHandling(f),
       requires_human_review: needsHuman,
       human_reviewer_roles: roles,
       reason:
@@ -81,6 +83,30 @@ export function applyGuardrails(raw: ReviewResult, ctx: GuardrailContext): Revie
     missing_info: [...new Set(missing)],
     requires_human_review: requiresHuman,
   };
+}
+
+/**
+ * 対応の分担を整える。
+ * - high は修正を推奨（クライアント判断や参考扱いにしない）
+ * - pending は参考扱いにしない（不足情報をクライアントに確認する）
+ * - クライアント判断なのに判断してほしいことが空なら、不足情報か定型文で補う
+ */
+export function normalizeHandling(
+  f: Pick<ReviewFinding, 'risk' | 'handling' | 'client_decision_point' | 'missing_info'>,
+): Pick<ReviewFinding, 'handling' | 'client_decision_point'> {
+  let handling: Handling = f.handling;
+  if (f.risk === 'high') handling = 'revise';
+  else if (f.risk === 'pending' && handling === 'reference') handling = 'client_decision';
+
+  let point = f.client_decision_point?.trim() || null;
+  if (handling === 'client_decision' && !point) {
+    point =
+      f.missing_info.length > 0
+        ? `次の情報をご確認ください：${f.missing_info.join('／')}`
+        : 'この表現をそのまま使うか、修正案に差し替えるかをご判断ください';
+  }
+  if (handling === 'reference') point = null;
+  return { handling, client_decision_point: point };
 }
 
 const ORDER: Record<Risk, number> = { high: 0, pending: 1, caution: 2, low: 3 };
@@ -141,6 +167,9 @@ function missedProhibitedExpressions(result: ReviewResult, ctx: GuardrailContext
       basis: [{ source: hit.rule.title, citation: null, layer: 'client_rule' }],
       missing_info: [],
       suggestions: [],
+      handling: hit.rule.severity === 'high' ? 'revise' : 'client_decision',
+      client_decision_point: `「${hit.keyword}」をこの文脈で使ってよいか（クライアントルール「${hit.rule.title}」）`,
+      if_kept: null,
       requires_human_review: true,
       human_reviewer_roles: ['クライアント担当'],
       previous_ref: null,

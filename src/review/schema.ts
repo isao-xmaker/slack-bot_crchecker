@@ -3,8 +3,13 @@ import { z } from 'zod';
 // Claude の構造化出力（output_config.format）で使うスキーマ。
 // 出力の形を一定にするため、すべてのキーを必須にし、任意項目は optional ではなく nullable で表現する。
 
+// high=リスク高 / caution=リスク中 / low=リスク低 / pending=判定保留（値は過去のログと揃えるため変えない）
 export const RiskSchema = z.enum(['high', 'caution', 'low', 'pending']);
 export type Risk = z.infer<typeof RiskSchema>;
+
+/** 指摘への対応の分担。代理店として、クライアント（広告主）に判断を委ねる部分を明示する */
+export const HandlingSchema = z.enum(['revise', 'client_decision', 'reference']);
+export type Handling = z.infer<typeof HandlingSchema>;
 
 export const IssueTypeSchema = z.enum([
   'legal', // 法令上の懸念
@@ -36,6 +41,17 @@ export const FindingSchema = z.object({
   basis: z.array(BasisSchema),
   missing_info: z.array(z.string()).describe('判断に必要だが不足している情報'),
   suggestions: z.array(z.string()).describe('意図を保ちつつリスクを下げる具体的な代替表現・構成案'),
+  handling: HandlingSchema.describe(
+    '対応の分担。revise=修正を推奨（このまま出稿しないほうがよい）/ client_decision=リスクと選択肢を示し、採否はクライアントが判断 / reference=参考情報（対応は任意）',
+  ),
+  client_decision_point: z
+    .string()
+    .nullable()
+    .describe('handling=client_decision のとき、クライアントに判断・確認してほしいことを1文で（例: 「満足度98%」の調査概要を注釈で示せるか）。それ以外は null'),
+  if_kept: z
+    .string()
+    .nullable()
+    .describe('修正せずに使う場合に想定されるリスクの程度と、使うなら満たしたい条件（注釈の追加・根拠資料の保管など）。クライアントの判断材料。該当しなければ null'),
   requires_human_review: z.boolean(),
   human_reviewer_roles: z.array(z.string()).describe('確認が必要な担当（法務 / 薬事 / クライアント担当 など）'),
 });
@@ -63,7 +79,7 @@ export const ReviewResultSchema = z.object({
   overall_impression: z.string().describe('広告全体から一般消費者が受ける印象'),
   findings: z.array(ReviewFindingSchema),
   overall_risk: RiskSchema,
-  summary: z.string().describe('総評（3〜5文）。担当者がすぐ行動できるよう、主要な問題と対応方針を書く'),
+  summary: z.string().describe('総評（3〜5文）。修正を推奨する点と、クライアントの判断に委ねる点を分けて、担当者がすぐ行動できるように書く'),
   previous_findings_status: z
     .array(
       z.object({

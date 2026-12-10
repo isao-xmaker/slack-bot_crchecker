@@ -102,7 +102,7 @@ describe('ReviewHandler', () => {
 
     expect(s.slack.posts.every((p) => p.threadTs === msg.ts)).toBe(true);
     expect(s.slack.posts[0]!.msg.text).toContain('審査を受け付けました');
-    expect(s.slack.posts[1]!.msg.text).toContain('審査結果：高リスク');
+    expect(s.slack.posts[1]!.msg.text).toContain('審査結果：リスク高');
     expect(s.slack.updates.at(-1)!.msg.text).toContain('審査が完了しました');
     expect(s.reviewLog[0]).toMatchObject({ client: 'sample', product: 'ホワイトセラム', category: 'quasi_drug', media: 'Meta', revision: 1, overall_risk: 'high' });
   });

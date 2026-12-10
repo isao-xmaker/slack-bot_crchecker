@@ -1,10 +1,18 @@
-import type { Risk } from '../../review/schema.js';
+import type { Handling, Risk } from '../../review/schema.js';
 
-export const RISK_LABEL: Record<Risk, { emoji: string; label: string }> = {
-  high: { emoji: '🔴', label: '高リスク' },
-  caution: { emoji: '🟡', label: '要確認' },
-  low: { emoji: '🟢', label: '低リスク' },
-  pending: { emoji: '⚪', label: '判定保留' },
+/** short は件数表示用、label は見出し用 */
+export const RISK_LABEL: Record<Risk, { emoji: string; short: string; label: string }> = {
+  high: { emoji: '🔴', short: '高', label: 'リスク高' },
+  caution: { emoji: '🟡', short: '中', label: 'リスク中' },
+  low: { emoji: '🟢', short: '低', label: 'リスク低' },
+  pending: { emoji: '⚪', short: '保留', label: '判定保留' },
+};
+
+/** 対応の分担 */
+export const HANDLING_LABEL: Record<Handling, { emoji: string; label: string }> = {
+  revise: { emoji: '✏️', label: '修正を推奨' },
+  client_decision: { emoji: '🤝', label: 'クライアント判断' },
+  reference: { emoji: '📝', label: '参考（任意）' },
 };
 
 export const ISSUE_TYPE_LABEL: Record<string, string> = {
@@ -40,4 +48,4 @@ export const VERDICT_LABEL = {
 export type Verdict = keyof typeof VERDICT_LABEL;
 
 export const DISCLAIMER =
-  '⚠️ AIによる一次審査（判断補助）です。「低リスク」は適法性を保証するものではありません。最終判断は権限を持つ担当者が行ってください。';
+  '⚠️ AIによる一次審査（判断補助）です。「リスク低」は適法性を保証するものではありません。出稿の最終判断はクライアント（広告主）と権限を持つ担当者が行ってください。';

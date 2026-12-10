@@ -38,6 +38,39 @@ describe('buildResultMessages', () => {
     expect(all).not.toContain('<@U999>');
   });
 
+  it('リスクの程度と対応の分担を表示し、クライアントに判断を委ねる点をまとめる', () => {
+    const msgs = buildResultMessages(
+      output([
+        reviewFinding(),
+        reviewFinding({
+          risk: 'caution',
+          location: '画像1 中央',
+          quoted_text: '満足度98%',
+          handling: 'client_decision',
+          client_decision_point: '調査概要（対象・人数・時期）を注釈で示せるか',
+          if_kept: '調査概要がないと優良誤認と受け取られるおそれ',
+        }),
+        reviewFinding({ risk: 'low', location: '画像1 下部', handling: 'reference' }),
+      ]),
+      meta,
+    );
+    const head = blocksToText(msgs[0]!.blocks);
+    expect(head).toContain('総合：リスク高');
+    expect(head).toContain('✏️修正を推奨 1・🤝クライアント判断 1・📝参考（任意） 1');
+    expect(head).toContain('クライアントにご判断いただきたい点');
+    expect(head).toContain('#2（リスク中）調査概要');
+    expect(msgs[0]!.blocks.some((b) => b.block_id === BLOCK.section('client'))).toBe(true);
+    const detail = blocksToText(msgs[1]!.blocks);
+    expect(detail).toContain('#2 リスク中｜🤝 クライアント判断｜画像1 中央');
+    expect(detail).toContain('このまま使う場合');
+    expect(detail).toContain('#3 リスク低｜📝 参考（任意）');
+  });
+
+  it('クライアント判断の指摘がなければ、そのまとめは出さない', () => {
+    const msgs = buildResultMessages(output([reviewFinding()]), meta);
+    expect(msgs[0]!.blocks.some((b) => b.block_id === BLOCK.section('client'))).toBe(false);
+  });
+
   it('前回結果を読み返すための block_id を付ける', () => {
     const msgs = buildResultMessages(output([reviewFinding(), reviewFinding()]), meta);
     const ids = msgs.flatMap((m) => m.blocks.map((b) => (b as { block_id?: string }).block_id));

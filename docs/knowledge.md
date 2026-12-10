@@ -111,7 +111,7 @@ channels:
 指摘の「…」メニューで記録されたフィードバックは `data/feedback.jsonl` に、指摘の本文と一緒に残ります（1行1件の JSON）。
 
 ```json
-{"at":"2026-12-08T03:00:00.000Z","verdict":"over_detection","seq":2,"user":"U123","channel":"C0123456789","thread_ts":"...","finding":"🟡 #2 要確認｜本文コピー ...","result_head":"🔴 総合リスク：高リスク"}
+{"at":"2026-12-08T03:00:00.000Z","verdict":"over_detection","seq":2,"user":"U123","channel":"C0123456789","thread_ts":"...","finding":"🟡 #2 リスク中｜🤝 クライアント判断｜本文コピー ...","result_head":"🔴 総合：リスク高"}
 ```
 
 AI の判断を自動で正解データにはしません。定期的に担当者が見直し、
