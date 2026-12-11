@@ -23,7 +23,7 @@
 - **AI の出力やユーザー入力を Slack に出すときは `escapeMrkdwn` を通す。** Block Kit の上限（50ブロック、3000文字）を守る。審査レポート（`src/report/html.ts`）に入れるときは `escapeHtml` を通す。
 - AI は Claude API（`src/review/llm.ts`、既定モデルは `CLAUDE_MODEL`）。審査 1 件につき呼び出しは 1 回（`src/review/reviewer.ts`）。プロンプトキャッシュが効くよう、system と法令資料の前に依頼ごとに変わる情報を入れない（`docs/review-engine.md`）。審査素材は Files API にアップロードしない。
 - **プロンプトを変えたら `src/review/prompts.ts` の `PROMPT_VERSION` を更新**する（精度評価で版を比較するため）。
-- 構造化出力のスキーマ（`src/review/schema.ts`）は出力の形を一定にするため、任意項目は `.optional()` ではなく `.nullable()` にする（`tests/schema.test.ts` が検証）。
+- 構造化出力のスキーマ（`src/review/schema.ts`）は出力の形を一定にするため `.optional()` を使わない。AI に送るスキーマ（`ReviewOutputSchema`）には `.nullable()` などの anyOf も使わず、任意の文章項目は「該当しなければ空文字」にして受け取り後に null へ変える（anyOf が増えると Claude API が「compiled grammar is too large」で 400 を返す。`tests/schema.test.ts` が検証）。
 - 設定ファイルの項目を変えるときは `src/knowledge/clientConfig.ts` のスキーマ、`config/*.example.yml`（`tests/config.test.ts` が読み込めることを検証）、`docs/knowledge.md` を合わせて更新する。
 - Bot の結果メッセージの block_id（`rv_head` / `rv_f_<番号>` など、`src/slack/blocks/result.ts` の `BLOCK`）は再審査で前回結果を読み返す目印。変えるときは `src/slack/thread.ts` も合わせる。
 - 外部 URL を取得する処理は `src/lp/netguard.ts`（`guardedFetch`）を通す（`docs/security-operations.md` の SSRF 対策）。LP のブラウザ通信も route で中継して検証している。テスト用の `policy` を本番コードで使わない。

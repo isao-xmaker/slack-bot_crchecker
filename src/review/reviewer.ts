@@ -9,7 +9,7 @@ import { findKeywordHits } from './precheck.js';
 import { formatTime } from '../media/ffmpeg.js';
 import type { Transcript } from '../media/transcribe.js';
 import { PROMPT_VERSION, REVIEW_SYSTEM } from './prompts.js';
-import { ReviewResultSchema, type ReviewResult } from './schema.js';
+import { ReviewOutputSchema, fromReviewOutput, type ReviewResult } from './schema.js';
 
 export interface ImageInput {
   label: string; // 例: 「画像1: banner.png」
@@ -114,12 +114,12 @@ export class Reviewer {
       model: this.opts.model,
       system: REVIEW_SYSTEM,
       content,
-      schema: ReviewResultSchema,
+      schema: ReviewOutputSchema,
       schemaName: 'review',
       effort: this.opts.effort,
     });
 
-    const result = applyGuardrails(res.parsed, {
+    const result = applyGuardrails(fromReviewOutput(res.parsed), {
       categoryKnown: isKnownCategory(ctx.category),
       previousFindingCount: input.previous?.findingCount ?? 0,
       rules: ctx.rules,

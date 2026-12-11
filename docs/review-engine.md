@@ -13,7 +13,7 @@ Claude への問い合わせは **1回** です。1回の呼び出しの中で�
 | ③ 統合 | 同じ箇所・同じ趣旨の問題をまとめ、指摘ごとにリスク（高・中・低）と対応の分担を決め、総合判定・総評・全体印象を作る。再審査時は前回指摘の解消状況を判定 | `findings` ほか |
 | ④ ガードレール | コードで機械的に補正（下記） | — |
 
-出力スキーマ（`schema.ts` の `ReviewResultSchema`）は `image_texts` → `overall_impression` → `findings` → `overall_risk` の順に並べ、書き起こしと印象を先に出させてから判断させています。
+出力スキーマ（`schema.ts` の `ReviewOutputSchema`）は `image_texts` → `overall_impression` → `findings` → `overall_risk` の順に並べ、書き起こしと印象を先に出させてから判断させています。
 
 ### ② 観点
 
@@ -99,6 +99,7 @@ AI の判断だけに任せず、運用上必ず守るルールをコードで�
 - モデルは `CLAUDE_MODEL`（既定は Opus。値は `.env.example`）。画像の読み取りと文脈判断の精度を優先して Opus を選んでいます
 - `client.beta.messages.stream()` + `finalMessage()`。思考（adaptive thinking）が常に有効で出力が長くなり得るため、ストリーミングで受けて HTTP タイムアウトを避ける（`max_tokens` 64,000）
 - 構造化出力: `betaZodOutputFormat(schema)` の JSON Schema を `output_config.format` で送る。応答は `stop_reason` を確かめてから Zod で解析・検証する（SDK の自動解析は拒否・途中終了でも先に JSON 解析が走り原因が埋もれるため使わない）。スキーマに合わない応答は例外
+- AI に送るスキーマ（`ReviewOutputSchema`）には nullable（anyOf）を使わない。任意の文章項目は「該当しなければ空文字」で受け取り、`fromReviewOutput` で null に変えてからガードレールに渡す。anyOf はサーバー側で組み立てる文法を急に大きくし、項目が増えると「The compiled grammar is too large」（400）で依頼自体が失敗するため（2026-12-11 に実際に発生）
 - 思考の深さ: `output_config.effort` を `CLAUDE_EFFORT`（既定 `high`）で指定
 - 拒否時のフォールバック: `fallbacks: 'default'`（beta `server-side-fallback-2026-07-01`）。安全分類器が誤って拒否した場合、サーバー側で推奨モデルに切り替えて同じ依頼を再実行する。実際に応答したモデルは `data/reviews.jsonl` の `model` に残る。全モデルが拒否した場合（`stop_reason: refusal`）はエラーにして Slack に失敗を通知
 - `stop_reason: max_tokens`（途中で打ち切り）もエラー扱い。部分的な結果は使わない

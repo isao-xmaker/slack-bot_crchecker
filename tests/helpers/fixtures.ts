@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import pino from 'pino';
 import type { z } from 'zod';
 import type { ContentPart, LlmCall, LlmClient, LlmResult } from '../../src/review/llm.js';
-import type { Finding, ReviewFinding, ReviewResult } from '../../src/review/schema.js';
+import { toReviewOutput, type Finding, type ReviewFinding, type ReviewResult } from '../../src/review/schema.js';
 
 export const silentLogger = pino({ level: 'silent' });
 
@@ -69,7 +69,9 @@ export class MockLlm implements LlmClient {
     const value = typeof r === 'function' ? (r as (c: LlmCall<z.ZodType>) => unknown)(call as unknown as LlmCall<z.ZodType>) : r;
     if (value instanceof Error) throw value;
     // スキーマに合致するかも検証する（モックの取り違え防止）
-    const parsed = call.schema.parse(value) as z.infer<S>;
+    // 審査の応答は、テストではプログラム内の形（null あり）で書き、AI が返す形（空文字）に直して渡す
+    const raw = call.schemaName === 'review' && value && typeof value === 'object' ? toReviewOutput(value as ReviewResult) : value;
+    const parsed = call.schema.parse(raw) as z.infer<S>;
     return { parsed, usage: { input: 10, output: 5, total: 15, cacheRead: 0, cacheWrite: 0 }, model: 'model-x' };
   }
 }
