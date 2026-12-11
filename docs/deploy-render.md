@@ -58,6 +58,8 @@ Mac で使っていたトークンは、Mac の `data/` に保存された値で
 | `ANTHROPIC_API_KEY` | Mac の `.env` と同じ（本番用に別のキーを発行するのがおすすめ） |
 | `SLACK_REVIEW_CHANNEL_IDS` | 審査を受け付けるチャンネルID（空欄なら Bot が参加している全チャンネル） |
 | `OPENAI_API_KEY` | 動画のナレーションを文字起こしする場合だけ（空欄でよい。STEP 6） |
+| `EXTERNAL_AI_SENDING_APPROVED` | `false`（社内確認が済んだら STEP 5 で `true` にする。空欄も `false` 扱い） |
+| `TRANSCRIBE_PROVIDER` | `none`（STEP 6 で `openai` にする。空欄も `none` 扱い） |
 
 7. **Apply**（または **Deploy Blueprint**）を押す
 
@@ -98,7 +100,9 @@ Logs に `config loaded` と、登録したクライアント数が出れば読�
 
 導入手順書の STEP 0（外部AIへの送信可否の確認）が済んだら、**Environment** 画面で `EXTERNAL_AI_SENDING_APPROVED` を `true` にして **Save and deploy** を押します。
 
-> `render.yaml` にもこの値（`false`）が書いてあります。Blueprint の同期で画面の値が上書きされることがあるため、社内確認が済んだら `render.yaml` の値も `"true"` に変えてコミットしておくと確実です。
+> この値は `render.yaml` では `sync: false` にしてあり、画面で設定した値が正です。`render.yaml` を変えて Blueprint が同期されても上書きされません。
+>
+> `render.yaml` に `value:` で書いてある変数（`SLACK_TRIGGER_KEYWORDS`・`LP_VIEWPORT`・`LOG_LEVEL` など）は、`render.yaml` が変わって Blueprint が同期されると、画面で変えた値が `render.yaml` の値に戻ります。これらを変えるときは `render.yaml` を変えてコミットしてください。
 
 ## STEP 6: 動画のナレーションの文字起こしを有効にする（任意・社内確認の後）
 
@@ -109,7 +113,7 @@ Logs に `config loaded` と、登録したクライアント数が出れば読�
 | `TRANSCRIBE_PROVIDER` | `openai` |
 | `OPENAI_API_KEY` | OpenAI で発行した API キー |
 
-Logs の起動メッセージが `video: "on（音声: gpt-transcribe）"` になれば有効です。`TRANSCRIBE_PROVIDER` も `render.yaml` に書いてあるので、STEP 5 と同じく `render.yaml` 側も変えておくと確実です。
+Logs の起動メッセージが `video: "on（音声: gpt-transcribe）"` になれば有効です。`TRANSCRIBE_PROVIDER` も `sync: false` なので、Blueprint の同期で戻ることはありません。
 
 ---
 

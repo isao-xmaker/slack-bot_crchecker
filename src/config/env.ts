@@ -59,7 +59,7 @@ const EnvSchema = z.object({
   VIDEO_MAX_FRAMES: z.coerce.number().int().min(1).max(60).default(24),
   FFMPEG_PATH: z.string().min(1).default('ffmpeg'),
   /** 音声の文字起こし。none なら動画のナレーションは審査しない（社内確認のうえで openai にする） */
-  TRANSCRIBE_PROVIDER: z.enum(['none', 'openai']).default('none'),
+  TRANSCRIBE_PROVIDER: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.enum(['none', 'openai']).default('none')),
   OPENAI_API_KEY: z.string().min(1).optional(),
   TRANSCRIBE_MODEL: z.string().min(1).default('gpt-transcribe'),
 

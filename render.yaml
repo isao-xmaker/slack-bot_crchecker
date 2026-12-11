@@ -23,20 +23,23 @@ services:
         value: /etc/secrets
       - key: SLACK_SOCKET_MODE
         value: "true"
-      # 社内確認（導入手順書 STEP 0）が済むまで false のまま
-      - key: EXTERNAL_AI_SENDING_APPROVED
-        value: "false"
       - key: SLACK_TRIGGER_KEYWORDS
         value: 薬事チェック,薬機チェック,景表チェック,審査お願い
       - key: LOG_LEVEL
         value: info
-      # 動画の音声の文字起こし。社内確認（OpenAI への音声の送信）が済んだら openai にし、OPENAI_API_KEY を入れる
-      - key: TRANSCRIBE_PROVIDER
-        value: none
       # LP はスマートフォン表示で撮影する（パソコン表示にする場合は desktop）
       - key: LP_VIEWPORT
         value: mobile
-      # 以下は作成時に Render の画面で入力する（リポジトリには書かない）
+      # 以下は作成時に Render の画面で入力し、あとは Environment 画面で変える。
+      # sync: false の変数は、render.yaml を変えて Blueprint が同期されても上書きされない
+      # （社内確認で切り替える値をここに value で書くと、同期のたびに戻ってしまうため）
+      # 社内確認（導入手順書 STEP 0）が済むまで false。空欄でも false 扱い
+      - key: EXTERNAL_AI_SENDING_APPROVED
+        sync: false
+      # 動画の音声の文字起こし。none（空欄も none 扱い）か openai。社内確認が済んだら openai にする
+      - key: TRANSCRIBE_PROVIDER
+        sync: false
+      # トークン・API キー（リポジトリには書かない）
       - key: SLACK_BOT_TOKEN
         sync: false
       - key: SLACK_SIGNING_SECRET

@@ -47,6 +47,8 @@ describe('loadEnv', () => {
   it('文字起こしを openai にするなら OPENAI_API_KEY が必須', () => {
     expect(() => loadEnv({ ...base, TRANSCRIBE_PROVIDER: 'openai' })).toThrow('OPENAI_API_KEY');
     expect(loadEnv({ ...base, TRANSCRIBE_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-x' }).TRANSCRIBE_PROVIDER).toBe('openai');
+    // Render の画面で空欄のまま作った場合（render.yaml で sync: false）
+    expect(loadEnv({ ...base, TRANSCRIBE_PROVIDER: '', EXTERNAL_AI_SENDING_APPROVED: '' })).toMatchObject({ TRANSCRIBE_PROVIDER: 'none', EXTERNAL_AI_SENDING_APPROVED: false });
   });
   it('お知らせの投稿は既定で有効、明示的に false にしたときだけ止める', () => {
     expect(loadEnv(base).ANNOUNCE_UPDATES).toBe(true);
