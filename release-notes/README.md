@@ -20,5 +20,5 @@ requires: review, video, lp
 空行で段落を分けます。
 ```
 
-- 先頭の `---` で囲んだ部分は任意です。`requires` に書いた機能が、その環境で無効なら投稿しません（有効になってから起動したときに投稿します）。`review`（AI 審査が有効＝`EXTERNAL_AI_SENDING_APPROVED=true`）、`video`、`lp`、`transcription`（ナレーションの文字起こし）
+- 先頭の `---` で囲んだ部分は任意です。`requires` に書いた機能が、その環境で無効なら投稿しません（有効になってから起動したときに投稿します）。`review`（AI 審査が有効＝`EXTERNAL_AI_SENDING_APPROVED=true`）、`video`、`lp`、`transcription`（ナレーションの文字起こし）、`report`（審査レポート（PDF）の添付）
 - 本文はそのまま Slack に投稿されます。クライアント名など、全チャンネルに見せてはいけない情報を書かないでください

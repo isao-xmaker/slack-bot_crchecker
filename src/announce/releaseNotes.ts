@@ -2,9 +2,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SlackMessage } from '../slack/blocks/result.js';
 
-/** review: AI 審査が有効（EXTERNAL_AI_SENDING_APPROVED=true）、video / lp / transcription: 動画・LP・ナレーションの審査が有効 */
-export type Feature = 'review' | 'video' | 'lp' | 'transcription';
-const FEATURES: readonly Feature[] = ['review', 'video', 'lp', 'transcription'];
+/**
+ * review: AI 審査が有効（EXTERNAL_AI_SENDING_APPROVED=true）、video / lp / transcription: 動画・LP・ナレーションの審査が有効、
+ * report: 審査レポート（PDF）の添付が有効（REPORT_PDF=true かつ Chromium が起動できる）
+ */
+export type Feature = 'review' | 'video' | 'lp' | 'transcription' | 'report';
+const FEATURES: readonly Feature[] = ['review', 'video', 'lp', 'transcription', 'report'];
 
 /** お知らせに付ける使い方ガイドのリンク（公開リポジトリ） */
 export const USAGE_URL = 'https://github.com/isao-xmaker/slack-bot_crchecker/blob/claude/great-clarke-7pcwi2/docs/usage.md';

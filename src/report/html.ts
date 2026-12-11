@@ -75,7 +75,7 @@ function howToLower(f: ReviewFinding): string {
   const safe = f.rewrites.find((w) => w.style === 'safe') ?? f.rewrites[0];
   if (safe) return `${safe.style === 'safe' ? '守り' : '攻め'}：${safe.text}`;
   if (f.suggestions[0]) return f.suggestions[0];
-  if (f.client_decision_point) return f.client_decision_point;
+  if (f.handling === 'client_decision' && f.client_decision_point) return f.client_decision_point;
   return '—';
 }
 

@@ -5,7 +5,7 @@ import { chromiumAvailable } from '../src/features.js';
 import { buildReportHtml, escapeHtml, formatJst, riskAfter } from '../src/report/html.js';
 import { ChromiumPdfRenderer } from '../src/report/pdf.js';
 import type { ReviewOutput } from '../src/review/reviewer.js';
-import { reportFilename } from '../src/slack/handler.js';
+import { describeTarget, reportFilename } from '../src/slack/handler.js';
 import { reviewFinding, reviewResult, silentLogger } from './helpers/fixtures.js';
 
 const output = (o: Parameters<typeof reviewResult>[0] = {}): ReviewOutput => ({
@@ -82,6 +82,23 @@ describe('buildReportHtml', () => {
     expect(html).not.toContain('全体リライト案');
   });
 
+  it('審査対象は1回だけエスケープする（& や < を含む社名）', () => {
+    const html = buildReportHtml(output(), { ...meta, target: describeTarget({ client: { name: 'P&G <JP>' } as never, product: null, category: null, media: null }, (s) => s) });
+    expect(html).toContain('クライアント：P&amp;G &lt;JP&gt;');
+    expect(html).not.toContain('&amp;amp;');
+  });
+
+  it('修正を推奨する指摘では、一覧の「どうすると下がるか」にクライアントへの質問を出さない', () => {
+    const html = buildReportHtml(
+      output({
+        findings: [reviewFinding({ handling: 'revise', rewrites: [], suggestions: [], client_decision_point: '「最安値」をこの文脈で使ってよいか' })],
+      }),
+      meta,
+    );
+    const list = html.slice(html.indexOf('指摘一覧'), html.indexOf('各指摘の詳細'));
+    expect(list).not.toContain('使ってよいか');
+  });
+
   it('escapeHtml', () => {
     expect(escapeHtml(`<a href="x">'&'</a>`)).toBe('&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;');
   });
@@ -130,4 +147,8 @@ describe.skipIf(!chromium.ok)('ChromiumPdfRenderer（Chromium を使う）', () 
       server.close();
     }
   }, 60_000);
+
+  it('期限内に終わらなければ失敗にする（同時実行枠を空けるため）', async () => {
+    await expect(new ChromiumPdfRenderer({ chromiumPath: process.env.CHROMIUM_PATH, timeoutMs: 1 }, silentLogger).render('<p>x</p>')).rejects.toThrow();
+  }, 30_000);
 });

@@ -160,7 +160,7 @@ async function main() {
         slack,
         {
           notes: loadReleaseNotes(env.RELEASE_NOTES_DIR),
-          features: { review: env.EXTERNAL_AI_SENDING_APPROVED, video: !!video, lp: !!lp, transcription: !!video && env.TRANSCRIBE_PROVIDER !== 'none' },
+          features: { review: env.EXTERNAL_AI_SENDING_APPROVED, video: !!video, lp: !!lp, transcription: !!video && env.TRANSCRIBE_PROVIDER !== 'none', report: !!report },
           maxAgeDays: env.ANNOUNCE_MAX_AGE_DAYS,
           fallbackChannels: [...env.SLACK_REVIEW_CHANNEL_IDS, ...Object.keys(initial.channels)],
           usageUrl: USAGE_URL,

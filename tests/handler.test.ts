@@ -379,6 +379,21 @@ describe('ReviewHandler', () => {
       expect(t.reviewLog[0]).toMatchObject({ report: 'failed' });
     });
 
+    it('結果を返したら完了にし、レポートの作成中に停止しても「中断」にしない', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const t = setup({ report: { render: async () => (await gate, Buffer.from('%PDF-1.7')) } });
+      await t.handler.handleMessage(t.slack.userMessage({ text: '薬事チェックお願いします\nシミが消える美容液', files: [image()] }));
+      // 結果の投稿と「完了」の更新が済むまで待つ（レポートは gate で止まっている）
+      for (let i = 0; i < 100 && !t.slack.updates.some((u) => u.msg.text.includes('審査が完了しました')); i++) await new Promise((r) => setTimeout(r, 5));
+      expect(t.slack.posts.some((p) => p.msg.text.includes('審査結果'))).toBe(true);
+      await t.handler.shutdown(10);
+      expect(JSON.stringify(t.slack.updates.at(-1)!.msg)).not.toContain('中断');
+      release();
+      await t.handler.idle();
+      expect(t.slack.uploads).toHaveLength(1);
+    });
+
     it('レポートを使わない設定なら添付しない', async () => {
       await send(s.handler, s.slack.userMessage({ text: '薬事チェックお願いします\nシミが消える美容液', files: [image()] }));
       expect(s.slack.uploads).toEqual([]);

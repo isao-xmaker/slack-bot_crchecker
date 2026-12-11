@@ -3,7 +3,7 @@
 services:
   - type: worker
     name: creative-compliance-bot
-    # LP の取得に Chromium、動画の処理に ffmpeg が要るため Dockerfile でイメージを作る
+    # LP の取得と審査レポート（PDF）に Chromium、動画の処理に ffmpeg が要るため Dockerfile でイメージを作る
     runtime: docker
     dockerfilePath: ./Dockerfile
     # Chromium がメモリを使うため 1 CPU / 2GB（512MB では LP の取得中に落ちる）

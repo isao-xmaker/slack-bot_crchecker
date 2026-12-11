@@ -5,7 +5,7 @@ import type { SlackMessage } from '../src/slack/blocks/result.js';
 import { silentLogger } from './helpers/fixtures.js';
 
 const note = (o: Partial<ReleaseNote> = {}): ReleaseNote => ({ id: '2026-12-09-video-lp', date: '2026-12-09', title: '動画と LP に対応', body: '本文1\n\n本文2', requires: [], ...o });
-const ALL_ON = { review: true, video: true, lp: true, transcription: true };
+const ALL_ON = { review: true, video: true, lp: true, transcription: true, report: true };
 const NOW = new Date('2026-12-10T03:00:00Z');
 
 class FakeAnnounceSlack implements AnnounceSlackApi {

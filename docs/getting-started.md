@@ -273,7 +273,7 @@ Bot を起動し直すと、現行の資料が Claude の Files API に自動で
 brew install ffmpeg
 ```
 
-### 2. LP 用の Chromium（ヘッドレスブラウザ）を入れる
+### 2. LP と審査レポート（PDF）用の Chromium（ヘッドレスブラウザ）を入れる
 
 リポジトリのフォルダで実行します。
 
@@ -288,9 +288,10 @@ npx playwright install chromium
 ```
 video: "on（音声なし）"
 lp: "on（mobile）"
+report: "on（PDF）"
 ```
 
-`off` の場合は、その直前の WARN に理由（ffmpeg が見つからない、Chromium を起動できない）が出ます。
+`off` の場合は、その直前の WARN に理由（ffmpeg が見つからない、Chromium を起動できない）が出ます。`report` が `on` でも、Slack アプリに `files:write` の権限がないとレポートは添付されません（受付メッセージに理由が出ます。権限の追加は [slack-app-setup.md](slack-app-setup.md)）。
 
 ### 4. ナレーション（音声）の文字起こしを有効にする（任意・STEP 0 の確認後）
 
@@ -418,6 +419,8 @@ npm start
 | 画像が大きすぎて受け付けられない | 1枚 7MB 以下に圧縮する（PNG なら JPEG に変換すると小さくなることが多い） |
 | 起動ログが `video: "off"` | ffmpeg が入っていない。`brew install ffmpeg`、または `FFMPEG_PATH` に ffmpeg の場所を書く |
 | 起動ログが `lp: "off"` | Chromium が入っていない。`npx playwright install chromium` を実行する |
+| 起動ログが `report: "off"` | Chromium が入っていない（上と同じ）か、`.env` が `REPORT_PDF=false` になっている |
+| 受付メッセージに「レポートを添付できませんでした」 | Slack アプリに `files:write` を追加して再インストールする（[slack-app-setup.md](slack-app-setup.md)） |
 | 「ナレーションは審査していません」 | `TRANSCRIBE_PROVIDER=openai` と `OPENAI_API_KEY` を設定したか。設定済みで「文字起こしに失敗」と出る場合は、ログの `transcription failed` の内容（キーの誤り・残高不足など）を確認する |
 | LP が「開けませんでした」になる | ブラウザのシークレットウィンドウで開けるか。パスワード保護・社内限定のページは開けない |
 | 再起動したら審査が返ってこない | 再起動で実行中の審査は失われる。スレッドに「再審査」と書けばやり直せる |

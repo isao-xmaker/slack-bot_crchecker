@@ -179,3 +179,34 @@ describe('対応の分担（handling）', () => {
     expect(add('caution').client_decision_point).toContain('最安値');
   });
 });
+
+describe('言い換え案・全体リライト案の禁止キーワード', () => {
+  it('言い換え案に禁止キーワードがあれば、条件に明記し、対応後のリスクをルールの重さまで上げる', () => {
+    const r = applyGuardrails(
+      reviewResult({
+        findings: [
+          reviewFinding({
+            rewrites: [
+              { style: 'safe', text: '毎日のケアに', risk_after: 'low', note: null },
+              { style: 'bold', text: '業界最安値のケア', risk_after: 'low', note: '価格調査がある場合' },
+            ],
+          }),
+        ],
+        overall_rewrite: '業界最安値のケア\n※個人の感想です',
+      }),
+      ctx({ rules: [rule()] }),
+    );
+    const [safe, bold] = r.findings[0]!.rewrites;
+    expect(safe).toMatchObject({ risk_after: 'low', note: null });
+    expect(bold!.risk_after).toBe('high');
+    expect(bold!.note).toContain('価格調査がある場合／クライアントの禁止キーワード「最安値」を含みます');
+    expect(r.overall_rewrite).toContain('【注意】クライアントの禁止キーワード「最安値」が残っています');
+  });
+
+  it('禁止キーワードがなければ変えない', () => {
+    const r = applyGuardrails(reviewResult(), ctx({ rules: [rule()] }));
+    expect(r.overall_rewrite).toBe(reviewResult().overall_rewrite);
+    expect(r.findings[0]!.rewrites).toEqual(reviewFinding().rewrites);
+  });
+});
+

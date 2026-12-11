@@ -7,7 +7,7 @@ Mac で動かしていた Bot を、[Render](https://render.com/) のサーバ�
 | 項目 | 内容 |
 |---|---|
 | サービスの種類 | Background Worker（Socket Mode なので公開 URL は不要） |
-| 動かし方 | Docker（リポジトリの `Dockerfile`。LP 用の Chromium と動画用の ffmpeg が入ったイメージ） |
+| 動かし方 | Docker（リポジトリの `Dockerfile`。LP・審査レポート（PDF）用の Chromium と動画用の ffmpeg が入ったイメージ） |
 | プラン | 1 CPU / 2GB（`1c-2g`、月 $25）。LP を開くブラウザがメモリを使うため、512MB のプランでは足りません |
 | 永続ディスク | 1GB（月 $0.25）。`/var/data` に審査ログ・フィードバックログ・自動更新した Slack のトークンを保存 |
 | クライアント設定 | Render の **Secret Files**（リポジトリには入れない） |

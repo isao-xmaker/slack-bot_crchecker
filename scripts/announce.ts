@@ -19,7 +19,9 @@ async function main() {
   const env = loadEnv();
   const notes = loadReleaseNotes(env.RELEASE_NOTES_DIR);
   const video = env.MAX_VIDEOS_PER_REQUEST > 0 && (await ffmpegAvailable(env.FFMPEG_PATH));
-  const lp = env.MAX_LP_URLS > 0 && (await chromiumAvailable(env.CHROMIUM_PATH)).ok;
+  const chromiumOk = env.MAX_LP_URLS > 0 || env.REPORT_PDF ? (await chromiumAvailable(env.CHROMIUM_PATH)).ok : false;
+  const lp = env.MAX_LP_URLS > 0 && chromiumOk;
+  const report = env.REPORT_PDF && chromiumOk;
   const client = new WebClient(env.SLACK_BOT_TOKEN);
   const channels = loadConfig(env.CONFIG_DIR).channels;
 
@@ -27,7 +29,7 @@ async function main() {
     new WebClientSlackApi(client),
     {
       notes,
-      features: { review: env.EXTERNAL_AI_SENDING_APPROVED, video, lp, transcription: video && env.TRANSCRIBE_PROVIDER !== 'none' },
+      features: { review: env.EXTERNAL_AI_SENDING_APPROVED, video, lp, transcription: video && env.TRANSCRIBE_PROVIDER !== 'none', report },
       maxAgeDays: env.ANNOUNCE_MAX_AGE_DAYS,
       fallbackChannels: [...env.SLACK_REVIEW_CHANNEL_IDS, ...Object.keys(channels)],
       usageUrl: USAGE_URL,

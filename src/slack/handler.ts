@@ -184,6 +184,7 @@ export class ReviewHandler {
 
     const revisionNo = state.rounds + 1;
     const target = describeTarget(resolved);
+    const reportTarget = describeTarget(resolved, (s) => s); // レポートは HTML 側でエスケープする
     const counts = this.expectedCounts(material);
     const ackTs = await slack.post(
       msg.channelId,
@@ -203,7 +204,19 @@ export class ReviewHandler {
     const job = this.limit(async () => {
       if (this.stopping) return; // 停止中は待機中の審査を始めない（中断として知らせる）
       try {
-        await this.runReview({ msg, rootTs, ackTs, revisionNo, target, material, resolved, previous: state.previous });
+        await this.runReview({
+          msg,
+          rootTs,
+          ackTs,
+          revisionNo,
+          target,
+          reportTarget,
+          material,
+          resolved,
+          previous: state.previous,
+          // 結果を投稿したら「中断」扱いから外す（レポートの作成中に停止しても、結果は届いている）
+          delivered: () => this.inFlight.delete(key),
+        });
       } finally {
         this.inFlight.delete(key);
       }
@@ -251,9 +264,11 @@ export class ReviewHandler {
     ackTs: string | undefined;
     revisionNo: number;
     target: string;
+    reportTarget: string;
     material: ReturnType<typeof resolveMaterial>;
     resolved: ResolvedContext;
     previous: ThreadState['previous'];
+    delivered: () => void;
   }): Promise<void> {
     const { slack, config, logger } = this.deps;
     const { msg, rootTs, ackTs } = p;
@@ -317,10 +332,20 @@ export class ReviewHandler {
       for (const m of buildResultMessages(out, { revisionNo: p.revisionNo, target: p.target })) {
         await slack.post(msg.channelId, m, rootTs);
       }
-      const report = await this.attachReport(out, { channel: msg.channelId, rootTs, revisionNo: p.revisionNo, target: p.target });
-      if (report === 'no_permission') notes.push('審査レポート（PDF）を添付できませんでした（管理者向け：Slack アプリに files:write の権限が必要です）。');
-      else if (report === 'failed') notes.push('審査レポート（PDF）を作成できませんでした。結果は上のメッセージで確認してください。');
-      await updateAck(`✅ 審査が完了しました（${Math.round(out.durationMs / 1000)}秒）`);
+      const done = `✅ 審査が完了しました（${Math.round(out.durationMs / 1000)}秒）`;
+      await updateAck(done);
+      p.delivered();
+
+      // レポート（PDF）は結果を返したあとに作る。失敗したときだけ受付メッセージに理由を足す
+      const report = await this.attachReport(out, { channel: msg.channelId, rootTs, revisionNo: p.revisionNo, target: p.reportTarget });
+      if (report === 'no_permission' || report === 'failed') {
+        notes.push(
+          report === 'no_permission'
+            ? '審査レポート（PDF）を添付できませんでした（管理者向け：Slack アプリに files:write の権限が必要です）。審査結果はこのスレッドのメッセージで確認できます。'
+            : '審査レポート（PDF）を作成できませんでした。審査結果はこのスレッドのメッセージで確認できます。',
+        );
+        await updateAck(done);
+      }
 
       await this.deps.reviewLog
         .append({
@@ -445,12 +470,13 @@ export function resolveContext(
   return { client, product, category, media: ch?.media ?? null, notes };
 }
 
-export function describeTarget(r: Pick<ResolvedContext, 'client' | 'product' | 'category' | 'media'>): string {
+/** 審査対象の説明。Slack に出すときは mrkdwn のエスケープ、レポートには生の値（HTML 側でエスケープ）を使う */
+export function describeTarget(r: Pick<ResolvedContext, 'client' | 'product' | 'category' | 'media'>, escape: (s: string) => string = esc): string {
   return [
-    `クライアント：${r.client ? esc(r.client.name) : '未指定'}`,
-    `商品：${r.product ? esc(r.product.name) : '未指定'}`,
-    `商材区分：${r.category ? esc(r.category.name) : '未指定'}${r.category && !isKnownCategory(r.category) ? '（判定保留あり）' : ''}`,
-    `媒体：${r.media ? esc(r.media) : '未指定'}`,
+    `クライアント：${r.client ? escape(r.client.name) : '未指定'}`,
+    `商品：${r.product ? escape(r.product.name) : '未指定'}`,
+    `商材区分：${r.category ? escape(r.category.name) : '未指定'}${r.category && !isKnownCategory(r.category) ? '（判定保留あり）' : ''}`,
+    `媒体：${r.media ? escape(r.media) : '未指定'}`,
   ].join('｜');
 }
 
