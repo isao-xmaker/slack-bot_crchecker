@@ -378,8 +378,22 @@ export class ReviewHandler {
         })
         .catch((e) => logger.warn({ err: String(e) }, 'failed to write review log'));
     } catch (e) {
-      logger.error({ err: e instanceof Error ? e.message : String(e), channel: msg.channelId, thread: rootTs }, 'review failed');
-      const reason = e instanceof UserFacingError ? e.message : '審査中にエラーが発生しました。時間をおいて、このスレッドに「再審査」と書いて再度お試しください。';
+      logger.error(
+        {
+          err: e instanceof Error ? e.message : String(e),
+          ...(e instanceof UserFacingError && e.detail ? { detail: e.detail } : {}),
+          ...(e instanceof Error && !(e instanceof UserFacingError) && e.stack ? { stack: e.stack.split('\n').slice(0, 6).join('\n') } : {}),
+          channel: msg.channelId,
+          thread: rootTs,
+        },
+        'review failed',
+      );
+      const reason =
+        e instanceof UserFacingError
+          ? e.message
+          : e instanceof Error && e.message.startsWith('AI応答を解析できませんでした')
+            ? 'AI の応答の形式が想定と違ったため、結果を表示できませんでした。このスレッドに「再審査」と書いて再度お試しください。続く場合は管理者に連絡してください。'
+            : '審査中にエラーが発生しました。時間をおいて、このスレッドに「再審査」と書いて再度お試しください。続く場合は管理者に連絡してください（管理者向け：Render の Logs の「review failed」）。';
       await updateAck(`❌ ${reason}`);
     }
   }

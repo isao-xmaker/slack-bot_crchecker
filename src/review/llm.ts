@@ -96,7 +96,12 @@ export class ClaudeLlmClient implements LlmClient {
         ...(call.effort ? { effort: call.effort } : {}),
       },
     });
-    const msg = await stream.finalMessage();
+    let msg: Awaited<ReturnType<typeof stream.finalMessage>>;
+    try {
+      msg = await stream.finalMessage();
+    } catch (e) {
+      throw describeApiError(e);
+    }
 
     if (msg.stop_reason === 'refusal') {
       const d = msg.stop_details;
@@ -124,3 +129,33 @@ export class ClaudeLlmClient implements LlmClient {
     };
   }
 }
+
+/**
+ * Claude API のエラーを、利用者に見せてよい説明に変える（詳細はログにだけ残す）。
+ * 原因がわかれば、利用者が「待てばよい」のか「管理者に連絡すべき」なのかを判断できる。
+ */
+export function describeApiError(e: unknown): Error {
+  if (!(e instanceof Anthropic.APIError)) return e instanceof Error ? e : new Error(String(e));
+  const detail = `${e.status ?? 'connection'} ${e.message}`.slice(0, 1000);
+  if (e instanceof Anthropic.APIConnectionError) {
+    return new UserFacingError('AI（Claude API）に接続できませんでした。時間をおいて、このスレッドに「再審査」と書いて再度お試しください。', detail);
+  }
+  const s = e.status ?? 0;
+  if (s === 401 || s === 403) {
+    return new UserFacingError('AI（Claude API）の認証に失敗しました。管理者に連絡してください（管理者向け：ANTHROPIC_API_KEY を確認）。', detail);
+  }
+  if (s === 402) {
+    return new UserFacingError('AI（Claude API）の利用残高・支払い設定を確認してください（管理者向け：Anthropic の Console の Billing）。', detail);
+  }
+  if (s === 429) {
+    return new UserFacingError('AI（Claude API）の利用上限に達しました。時間をおいて、このスレッドに「再審査」と書いて再度お試しください。続く場合は管理者に連絡してください。', detail);
+  }
+  if (s === 413) {
+    return new UserFacingError('素材が大きすぎて AI に送れませんでした。画像・動画の数を減らして再審査してください。', detail);
+  }
+  if (s >= 500) {
+    return new UserFacingError('AI（Claude API）が混み合っているか、一時的に不調です。時間をおいて、このスレッドに「再審査」と書いて再度お試しください。', detail);
+  }
+  return new UserFacingError(`AI（Claude API）への依頼がエラーになりました（${s}）。管理者に連絡してください。`, detail);
+}
+

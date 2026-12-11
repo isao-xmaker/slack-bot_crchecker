@@ -1,8 +1,11 @@
 /** 利用者に見せてよいエラー（Slackにそのまま返す） */
 export class UserFacingError extends Error {
-  constructor(message: string) {
+  /** ログにだけ残す詳細（API のエラー本文など） */
+  readonly detail: string | undefined;
+  constructor(message: string, detail?: string) {
     super(message);
     this.name = 'UserFacingError';
+    this.detail = detail;
   }
 }
 
