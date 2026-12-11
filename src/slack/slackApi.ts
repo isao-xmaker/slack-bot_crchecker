@@ -1,6 +1,6 @@
 import type { WebClient } from '@slack/web-api';
 import type { SlackFileMeta } from './fileValidation.js';
-import type { SlackApi } from './handler.js';
+import type { SlackApi, UploadFile } from './handler.js';
 import type { SlackMessage } from './blocks/result.js';
 import type { ThreadMessage } from './thread.js';
 
@@ -49,6 +49,10 @@ export class WebClientSlackApi implements SlackApi {
 
   async ephemeral(channel: string, user: string, text: string, threadTs?: string) {
     await this.client.chat.postEphemeral({ channel, user, text, ...(threadTs ? { thread_ts: threadTs } : {}) });
+  }
+
+  async uploadFile(channel: string, threadTs: string, file: UploadFile) {
+    await this.client.filesUploadV2({ channel_id: channel, thread_ts: threadTs, file: file.bytes, filename: file.filename, title: file.title });
   }
 
   /** Bot が参加しているチャンネル（お知らせの投稿先）。channels:read / groups:read がなければ null */

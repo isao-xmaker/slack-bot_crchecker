@@ -166,6 +166,7 @@ function missedProhibitedExpressions(result: ReviewResult, ctx: GuardrailContext
       consumer_impression: null,
       basis: [{ source: hit.rule.title, citation: null, layer: 'client_rule' }],
       missing_info: [],
+      rewrites: [],
       suggestions: [],
       handling: hit.rule.severity === 'high' ? 'revise' : 'client_decision',
       client_decision_point: `「${hit.keyword}」をこの文脈で使ってよいか（クライアントルール「${hit.rule.title}」）`,

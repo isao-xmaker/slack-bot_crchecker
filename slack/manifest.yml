@@ -15,6 +15,7 @@ oauth_config:
       - groups:history     # 非公開チャンネルで同上
       - chat:write         # スレッドへの結果返信・進捗更新・エフェメラル通知
       - files:read         # 添付画像・動画の取得
+      - files:write        # 審査レポート（PDF）を結果のスレッドに添付する
       - channels:read      # お知らせ（release-notes/）の投稿先として、Bot が参加している公開チャンネルを調べる
       - groups:read        # 同上（非公開チャンネル）
 settings:

@@ -42,8 +42,11 @@
 | `groups:history` | 非公開チャンネルで同上 | `message.groups` イベント、`conversations.replies` |
 | `chat:write` | スレッドへの結果返信、受付メッセージの進捗更新、エフェメラル通知 | `chat.postMessage` / `chat.update` / `chat.postEphemeral` |
 | `files:read` | 添付画像・動画の取得 | `url_private_download` の取得 |
+| `files:write` | 審査レポート（PDF）を結果のスレッドに添付する | `files.getUploadURLExternal` / `files.completeUploadExternal`（`filesUploadV2`） |
 | `channels:read` | お知らせ（`release-notes/`）の投稿先として、Bot が参加している公開チャンネルを調べる | `users.conversations` |
 | `groups:read` | 同上（非公開チャンネル） | `users.conversations` |
+
+`files:write` は審査レポート（PDF）の添付だけに使います。付けていない場合、審査結果のメッセージはこれまでどおり届き、受付メッセージに「レポートを添付できませんでした」と表示されます（`REPORT_PDF=false` でレポートを止めることもできます）。
 
 `channels:read` / `groups:read` は、お知らせを「Bot が参加しているチャンネル」に流すためのものです。付けていない場合、お知らせは `SLACK_REVIEW_CHANNEL_IDS` と `config/channels.yml` に書いたチャンネルにだけ投稿します。お知らせを投稿済みかどうかは、`channels:history` / `groups:history` でチャンネルの直近の投稿を見て判定します（`conversations.history`）。
 
@@ -56,7 +59,6 @@
 | スコープ | 理由 |
 |---|---|
 | `app_mentions:read` | メンションは `message` イベントの本文（`<@BOT>`）で判定するため不要。両方購読すると二重に発火する |
-| `files:write` | 画像をスレッドに再アップロードしない |
 | `commands` | スラッシュコマンドは使わない（依頼はメッセージ、設定は `config/` の YAML）。簡単版への移行で削除 |
 | `users:read` | ユーザー名は `<@U...>` 表記で足りる |
 | `reactions:write` | 進捗は受付メッセージの更新で表示 |

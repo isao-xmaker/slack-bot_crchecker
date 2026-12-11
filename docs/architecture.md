@@ -14,6 +14,7 @@ Slack ─ message イベント ─▶ listeners.ts ─▶ handler.ts（受付判
   └──── chat.postMessage / chat.update ◀── blocks/result.ts ◀── guardrails.ts ◀── reviewer.ts ──▶ Claude API
                                                                                      ▲             （Messages）
                                                          knowledge/ ─ lawLibrary.ts ─┘ file_id ──▶ Claude Files API
+  └──── filesUploadV2（審査レポート PDF）◀── report/（HTML → Chromium で PDF）◀── 審査結果
   └──── 指摘の「…」メニュー ─▶ feedback.ts ─▶ data/feedback.jsonl        審査ログ ─▶ data/reviews.jsonl
 ```
 
@@ -30,7 +31,7 @@ Slack ─ message イベント ─▶ listeners.ts ─▶ handler.ts（受付判
 5. 受付メッセージをスレッドに投稿し、審査をキューに入れる（Slack への応答はここまでで返す）
 6. 素材を取り込む。画像は Slack から取得。動画は一時ファイルに保存して ffmpeg で時刻つきのコマと音声に分け、音声は文字起こし（任意）。LP は Chromium で開いて縦に分割して撮影し、本文テキストを取得（1件ずつ）
 7. Claude に 1回だけ問い合わせる（資料 → 画像・コマ・LP の画面 → 依頼情報（コピー・書き起こし・LP 本文）。詳細は [review-engine.md](review-engine.md)）
-8. ガードレールを適用し、結果をスレッドに投稿、受付メッセージを「完了」に更新、`data/reviews.jsonl` に記録
+8. ガードレールを適用し、結果をスレッドに投稿、審査レポート（PDF）を同じスレッドに添付（`REPORT_PDF`）、受付メッセージを「完了」に更新、`data/reviews.jsonl` に記録
 
 ### 区分の後追い・再審査
 
@@ -38,7 +39,7 @@ Bot が関わったスレッドへの返信は、画像付き・「再審査」�
 
 1. `conversations.replies` でスレッドを読む
 2. Bot が投稿した結果メッセージ（block_id が `rv_` で始まるブロック）を探し、最新のものを「前回の審査結果」とする
-3. 素材はスレッド内の利用者の投稿から、それぞれ最後に出てきたもの（添付ファイル・コピー・LP の URL・区分・商品）を使う。コピーだけ直した場合は前回の画像・動画で審査する。LP は毎回取得し直す
+3. 素材はスレッド内の利用者の投稿から（Bot が添付したレポートの PDF は素材にしない）、それぞれ最後に出てきたもの（添付ファイル・コピー・LP の URL・区分・商品）を使う。コピーだけ直した場合は前回の画像・動画で審査する。LP は毎回取得し直す
 4. 前回結果を Claude に渡し、前回指摘 #1〜#n の解消状況と新たなリスクを判定させる
 
 ## 設計上の判断
@@ -70,6 +71,7 @@ Bot が関わったスレッドへの返信は、画像付き・「再審査」�
 | `src/announce/` | 起動時に `release-notes/` のお知らせを参加チャンネルへ投稿（投稿済みかはチャンネルの履歴の block_id `upd_<id>` で判定） |
 | `src/lp/urls.ts` / `capture.ts` / `netguard.ts` | 本文から LP の URL を取り出す、Chromium で撮影・本文取得、通信の検証（SSRF 対策） |
 | `src/slack/blocks/` | 結果・受付・案内メッセージの Block Kit |
+| `src/report/html.ts` / `pdf.ts` | 審査レポート（HTML を組み立て、JavaScript・通信を止めた Chromium で PDF にする）。結果のスレッドに添付 |
 | `src/slack/feedback.ts` | 指摘へのフィードバックを記録 |
 | `src/knowledge/categories.ts` | 商材区分と `区分：`/`商品：` の読み取り |
 | `src/knowledge/clientConfig.ts` | `config/` の読み込みと検証 |

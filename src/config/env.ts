@@ -77,6 +77,11 @@ const EnvSchema = z.object({
   /** この日数より前のお知らせは投稿しない（新しい環境で古いお知らせを流さないため） */
   ANNOUNCE_MAX_AGE_DAYS: z.coerce.number().int().min(0).max(365).default(14),
   RELEASE_NOTES_DIR: z.string().min(1).default('release-notes'),
+  /** 審査結果のレポート（PDF）をスレッドに添付する（false で無効。Chromium と Slack の files:write が必要） */
+  REPORT_PDF: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim() === '' || v!.toLowerCase() === 'true'),
   /** Chromium の実行ファイル（未指定なら Playwright がインストールしたもの） */
   CHROMIUM_PATH: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),

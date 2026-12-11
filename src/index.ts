@@ -5,6 +5,7 @@ import { anthropicFilesApi } from './knowledge/anthropicFiles.js';
 import { loadConfig } from './knowledge/clientConfig.js';
 import { LawLibrary } from './knowledge/lawLibrary.js';
 import { PlaywrightLpCapturer } from './lp/capture.js';
+import { ChromiumPdfRenderer } from './report/pdf.js';
 import { announce } from './announce/announcer.js';
 import { loadReleaseNotes, USAGE_URL } from './announce/releaseNotes.js';
 import { chromiumAvailable, ffmpegAvailable } from './features.js';
@@ -85,10 +86,10 @@ async function main() {
     }
   }
 
-  // LP：ヘッドレスブラウザ（Chromium）が起動できるときだけ有効にする
+  // LP とレポート（PDF）：ヘッドレスブラウザ（Chromium）が起動できるときだけ有効にする
+  const chromium = env.MAX_LP_URLS > 0 || env.REPORT_PDF ? await chromiumAvailable(env.CHROMIUM_PATH) : null;
   let lp: PlaywrightLpCapturer | null = null;
-  if (env.MAX_LP_URLS > 0) {
-    const chromium = await chromiumAvailable(env.CHROMIUM_PATH);
+  if (env.MAX_LP_URLS > 0 && chromium) {
     if (chromium.ok) {
       lp = new PlaywrightLpCapturer(
         { viewport: env.LP_VIEWPORT, maxScreenshots: env.LP_MAX_SCREENSHOTS, maxTextChars: env.LP_MAX_TEXT_CHARS, chromiumPath: env.CHROMIUM_PATH },
@@ -102,6 +103,12 @@ async function main() {
     }
   }
 
+  let report: ChromiumPdfRenderer | null = null;
+  if (env.REPORT_PDF && chromium) {
+    if (chromium.ok) report = new ChromiumPdfRenderer({ chromiumPath: env.CHROMIUM_PATH }, logger);
+    else logger.warn({ err: chromium.reason }, 'Chromium を起動できないため、審査レポート（PDF）は添付しません');
+  }
+
   const handler = new ReviewHandler({
     slack,
     reviewer: new Reviewer(new ClaudeLlmClient(env.ANTHROPIC_API_KEY), { model: env.CLAUDE_MODEL, effort: env.CLAUDE_EFFORT }),
@@ -110,6 +117,7 @@ async function main() {
     reviewLog: new JsonlWriter(join(env.DATA_DIR, 'reviews.jsonl')),
     video,
     lp,
+    report,
     config: {
       reviewChannelIds: env.SLACK_REVIEW_CHANNEL_IDS,
       triggerKeywords: env.SLACK_TRIGGER_KEYWORDS,
@@ -137,6 +145,7 @@ async function main() {
       lawDocuments: law.count,
       video: video ? (env.TRANSCRIBE_PROVIDER === 'openai' ? `on（音声: ${env.TRANSCRIBE_MODEL}）` : 'on（音声なし）') : 'off',
       lp: lp ? `on（${env.LP_VIEWPORT}）` : 'off',
+      report: report ? 'on（PDF）' : 'off',
       socketMode: env.SLACK_SOCKET_MODE, port: env.SLACK_SOCKET_MODE ? undefined : env.PORT },
     '⚡️ creative compliance bot started',
   );

@@ -33,6 +33,7 @@ function setup(
     loadConfigError?: Error;
     lp?: ConstructorParameters<typeof ReviewHandler>[0]['lp'];
     video?: ConstructorParameters<typeof ReviewHandler>[0]['video'];
+    report?: ConstructorParameters<typeof ReviewHandler>[0]['report'];
     fetchFn?: typeof fetch;
   } = {},
 ) {
@@ -65,6 +66,7 @@ function setup(
     fetchFn: o.fetchFn ?? fetchFn,
     lp: o.lp ?? null,
     video: o.video ?? null,
+    report: o.report ?? null,
   });
   return { slack, llm, handler, reviewLog };
 }
@@ -330,6 +332,64 @@ describe('ReviewHandler', () => {
       await send(t.handler, t.slack.userMessage({ text: '薬事チェック\n今だけ半額', files: [videoFile] }));
       expect(t.slack.updates.at(-1)!.msg.text).toContain('動画ファイルとして認識できませんでした');
       expect(t.llm.calls).toHaveLength(1); // コピーだけで審査は続ける
+    });
+  });
+
+  describe('審査レポート（PDF）', () => {
+    const renderer = () => {
+      const htmls: string[] = [];
+      return { htmls, render: async (html: string) => (htmls.push(html), Buffer.from('%PDF-1.7 fake')) };
+    };
+
+    it('結果のあとに、レポートを同じスレッドへ添付してログに残す', async () => {
+      const r = renderer();
+      const t = setup({ report: r });
+      const msg = t.slack.userMessage({ text: '薬事チェックお願いします\nシミが消える美容液', files: [image()] });
+      await send(t.handler, msg);
+
+      expect(t.slack.uploads).toHaveLength(1);
+      const up = t.slack.uploads[0]!;
+      expect(up.threadTs).toBe(msg.ts);
+      expect(up.file.filename).toMatch(/^yakuji-report_\d{8}-\d{4}\.pdf$/);
+      expect(up.file.title).toBe('薬事チェックレポート（リスク高）');
+      expect(up.file.bytes.toString()).toContain('%PDF');
+      expect(r.htmls[0]).toContain('サンプル化粧品株式会社'); // 審査対象（クライアント名）
+      expect(r.htmls[0]).toContain('守りの表現');
+      expect(t.reviewLog[0]).toMatchObject({ report: 'attached' });
+      expect(t.slack.updates.at(-1)!.msg.text).toContain('審査が完了しました');
+    });
+
+    it('files:write がなければ、結果は返したうえで受付メッセージに理由を出す', async () => {
+      const t = setup({ report: renderer() });
+      t.slack.uploadError = Object.assign(new Error('An API error occurred: missing_scope'), { data: { error: 'missing_scope' } });
+      await send(t.handler, t.slack.userMessage({ text: '薬事チェックお願いします\nシミが消える美容液', files: [image()] }));
+
+      expect(t.slack.posts[1]!.msg.text).toContain('審査結果');
+      const ack = JSON.stringify(t.slack.updates.at(-1)!.msg.blocks);
+      expect(ack).toContain('files:write');
+      expect(ack).toContain('審査が完了しました');
+      expect(t.reviewLog[0]).toMatchObject({ report: 'no_permission' });
+    });
+
+    it('PDF の作成に失敗しても、審査は完了扱いにする', async () => {
+      const t = setup({ report: { render: async () => Promise.reject(new Error('chromium crashed')) } });
+      await send(t.handler, t.slack.userMessage({ text: '薬事チェックお願いします\nシミが消える美容液', files: [image()] }));
+      expect(t.slack.uploads).toEqual([]);
+      expect(JSON.stringify(t.slack.updates.at(-1)!.msg.blocks)).toContain('レポート（PDF）を作成できませんでした');
+      expect(t.reviewLog[0]).toMatchObject({ report: 'failed' });
+    });
+
+    it('レポートを使わない設定なら添付しない', async () => {
+      await send(s.handler, s.slack.userMessage({ text: '薬事チェックお願いします\nシミが消える美容液', files: [image()] }));
+      expect(s.slack.uploads).toEqual([]);
+      expect(s.reviewLog[0]).toMatchObject({ report: 'off' });
+    });
+
+    it('Bot 自身の投稿（PDF の添付など）には反応しない', async () => {
+      const msg = s.slack.userMessage({ text: '薬事チェックお願いします', files: [image('report.pdf')], userId: BOT.userId });
+      await send(s.handler, msg);
+      expect(s.slack.posts).toEqual([]);
+      expect(s.llm.calls).toEqual([]);
     });
   });
 });

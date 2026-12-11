@@ -67,7 +67,8 @@ AI の判断だけに任せず、運用上必ず守るルールをコードで�
 | 消費者印象 | `consumer_impression`（全体は `overall_impression`） |
 | 根拠 | `basis[]`（`source`, `citation`, `layer`= law_guideline / product_info / client_rule / case / general_knowledge） |
 | 不足情報 | `missing_info` |
-| 修正案 | `suggestions` |
+| 修正案 | `rewrites[]`（`style`= safe（守り）/ bold（攻め）、`text`、`risk_after`（差し替えた場合の見込み）、`note`（使う条件））、`suggestions`（言い換え以外の対応） |
+| 全体リライト案 | `overall_rewrite`（画像内の文字・本文コピーを守り寄りに書き直した全文。動画のナレーション・LP 本文は含めない） |
 | 人による確認 | `requires_human_review`, `human_reviewer_roles` |
 | 対応の分担 | `handling`（revise / client_decision / reference）, `client_decision_point`, `if_kept` |
 
@@ -78,9 +79,18 @@ AI の判断だけに任せず、運用上必ず守るルールをコードで�
 3. 4種のナレッジを混同しない（クライアントルールは法令ではない、事例は現在の適法性を保証しない）
 4. 根拠には実際に与えられた資料だけを記載し、条文番号や通知名を作らない。一般知識は `general_knowledge` と明示
 5. 法的な問題と表現・運用上の懸念、個別表現と全体印象を区別する
-6. 修正案は訴求意図を保ちつつリスクを下げる具体案。難しければそう書く
+6. 修正案は訴求意図を保ちつつリスクを下げる具体案。文言の問題には「守り」と「攻め」の言い換えを1つずつ、差し替えた場合のリスクの見込みと使う条件を付ける。難しければそう書く
 
 プロンプトを変えたら `PROMPT_VERSION` を更新してください。`data/reviews.jsonl` に記録され、精度評価で版ごとに比較できます。
+
+## 審査レポート（PDF）（`src/report/`）
+
+結果のメッセージを投稿したあと、同じ審査結果から HTML を組み立て（`html.ts`）、Chromium で A4 の PDF にして（`pdf.ts`）、結果のスレッドに添付します（`files:write`、`filesUploadV2`）。AI の呼び出しは増えません。
+
+- HTML に入れる AI 出力・利用者の入力はすべて `escapeHtml` を通す。CSP は `default-src 'none'`
+- PDF 化する Chromium は JavaScript 無効・全通信遮断。LP の取得と同じく同時に 1 件だけ（メモリ節約）
+- 失敗しても審査は完了扱い。受付メッセージに理由を出し、`data/reviews.jsonl` の `report`（attached / off / no_permission / failed）に残す
+- `REPORT_PDF=false` で止められる。Chromium を起動できない環境では自動的に無効
 
 ## Claude API の使い方（`llm.ts`）
 

@@ -4,12 +4,15 @@ import { ConfigError, findProduct, rulesFor, type ClientConfig, type LoadedConfi
 import type { LawLibrary } from '../knowledge/lawLibrary.js';
 import type { LpCapturer } from '../lp/capture.js';
 import type { VideoProcessor } from '../media/video.js';
-import type { LpInput, ReviewContext, Reviewer } from '../review/reviewer.js';
+import { buildReportHtml, formatJst } from '../report/html.js';
+import type { PdfRenderer } from '../report/pdf.js';
+import type { LpInput, ReviewContext, Reviewer, ReviewOutput } from '../review/reviewer.js';
 import { UserFacingError } from '../util/errors.js';
 import type { JsonlWriter } from '../util/jsonl.js';
 import type { Logger } from '../util/logger.js';
 import { escapeMrkdwn as esc } from '../util/text.js';
 import { ackMessage, askCategoryMessage, BLOCKED_MESSAGE, HELP_TEXT, simpleMessage, type MaterialCounts } from './blocks/messages.js';
+import { RISK_LABEL } from './blocks/labels.js';
 import { buildResultMessages, type SlackMessage } from './blocks/result.js';
 import { ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES, type KindLimits, type SlackFileMeta } from './fileValidation.js';
 import { downloadMaterials } from './files.js';
@@ -21,6 +24,14 @@ export interface SlackApi {
   post(channel: string, msg: SlackMessage, threadTs?: string): Promise<string | undefined>;
   update(channel: string, ts: string, msg: SlackMessage): Promise<void>;
   ephemeral(channel: string, user: string, text: string, threadTs?: string): Promise<void>;
+  /** スレッドにファイルを添付する（files:write が必要） */
+  uploadFile(channel: string, threadTs: string, file: UploadFile): Promise<void>;
+}
+
+export interface UploadFile {
+  bytes: Buffer;
+  filename: string;
+  title: string;
 }
 
 export interface IncomingMessage {
@@ -58,6 +69,8 @@ export interface HandlerDeps {
   video?: Pick<VideoProcessor, 'process'> | null;
   /** LP の取得（ヘッドレスブラウザ）。未設定なら LP は扱わない */
   lp?: LpCapturer | null;
+  /** 審査レポート（PDF）の作成。未設定ならレポートは添付しない */
+  report?: PdfRenderer | null;
   config: HandlerConfig;
   logger: Logger;
   fetchFn?: typeof fetch;
@@ -82,8 +95,8 @@ class RecentKeys {
 export class ReviewHandler {
   private readonly seen = new RecentKeys(5000);
   private readonly limit: ReturnType<typeof pLimit>;
-  /** ブラウザはメモリを多く使うため、LP の取得は 1 件ずつ */
-  private readonly lpLimit = pLimit(1);
+  /** ブラウザはメモリを多く使うため、LP の取得とレポートの PDF 化は 1 件ずつ */
+  private readonly browserLimit = pLimit(1);
   private readonly jobs = new Set<Promise<void>>();
   /** 受け付けたがまだ結果を返していない審査（停止時に「中断」と知らせるため） */
   private readonly inFlight = new Map<string, { channel: string; ackTs: string; msg: () => SlackMessage }>();
@@ -97,6 +110,8 @@ export class ReviewHandler {
   async handleMessage(msg: IncomingMessage): Promise<void> {
     const { config, slack, logger } = this.deps;
     if (config.reviewChannelIds.length > 0 && !config.reviewChannelIds.includes(msg.channelId)) return;
+    // Bot 自身の投稿（レポートの PDF 添付など）には反応しない
+    if (msg.botUserId && msg.userId === msg.botUserId) return;
 
     const bot = { userId: msg.botUserId, botId: msg.botId };
     const mentioned = !!msg.botUserId && msg.text.includes(`<@${msg.botUserId}>`);
@@ -271,7 +286,7 @@ export class ReviewHandler {
       for (const [i, url] of p.material.lpUrls.slice(0, this.lpCapacity()).entries()) {
         const label = `LP${i + 1}`;
         try {
-          const r = await this.lpLimit(() => this.deps.lp!.capture(url, label));
+          const r = await this.browserLimit(() => this.deps.lp!.capture(url, label));
           lps.push(r.lp);
           notes.push(...r.notes);
         } catch (e) {
@@ -302,6 +317,9 @@ export class ReviewHandler {
       for (const m of buildResultMessages(out, { revisionNo: p.revisionNo, target: p.target })) {
         await slack.post(msg.channelId, m, rootTs);
       }
+      const report = await this.attachReport(out, { channel: msg.channelId, rootTs, revisionNo: p.revisionNo, target: p.target });
+      if (report === 'no_permission') notes.push('審査レポート（PDF）を添付できませんでした（管理者向け：Slack アプリに files:write の権限が必要です）。');
+      else if (report === 'failed') notes.push('審査レポート（PDF）を作成できませんでした。結果は上のメッセージで確認してください。');
       await updateAck(`✅ 審査が完了しました（${Math.round(out.durationMs / 1000)}秒）`);
 
       await this.deps.reviewLog
@@ -317,8 +335,16 @@ export class ReviewHandler {
           images: images.length,
           videos: videos.map((v) => ({ seconds: Math.round(v.durationSec), frames: v.frames.length, audio: v.audio.status })),
           lps: lps.length,
+          report,
           overall_risk: out.result.overall_risk,
-          findings: out.result.findings.map((f, i) => ({ seq: i + 1, risk: f.risk, issue_type: f.issue_type, location: f.location, quoted_text: f.quoted_text })),
+          findings: out.result.findings.map((f, i) => ({
+            seq: i + 1,
+            risk: f.risk,
+            handling: f.handling,
+            issue_type: f.issue_type,
+            location: f.location,
+            quoted_text: f.quoted_text,
+          })),
           law_documents: out.lawDocumentKeys,
           usage: out.usage,
           model: out.model,
@@ -330,6 +356,38 @@ export class ReviewHandler {
       logger.error({ err: e instanceof Error ? e.message : String(e), channel: msg.channelId, thread: rootTs }, 'review failed');
       const reason = e instanceof UserFacingError ? e.message : '審査中にエラーが発生しました。時間をおいて、このスレッドに「再審査」と書いて再度お試しください。';
       await updateAck(`❌ ${reason}`);
+    }
+  }
+
+  /**
+   * 審査レポート（PDF）を作ってスレッドに添付する。失敗しても審査結果には影響させない。
+   * 戻り値は審査ログに残す（attached / off / no_permission / failed）。
+   */
+  private async attachReport(
+    out: ReviewOutput,
+    p: { channel: string; rootTs: string; revisionNo: number; target: string },
+  ): Promise<'attached' | 'off' | 'no_permission' | 'failed'> {
+    const renderer = this.deps.report;
+    if (!renderer) return 'off';
+    const { slack, logger } = this.deps;
+    const createdAt = new Date();
+    try {
+      const html = buildReportHtml(out, { revisionNo: p.revisionNo, target: p.target, createdAt });
+      const pdf = await this.browserLimit(() => renderer.render(html));
+      await slack.uploadFile(p.channel, p.rootTs, {
+        bytes: pdf,
+        filename: reportFilename(createdAt, p.revisionNo),
+        title: `薬事チェックレポート（${RISK_LABEL[out.result.overall_risk].label}${p.revisionNo > 1 ? `・第${p.revisionNo}版` : ''}）`,
+      });
+      return 'attached';
+    } catch (e) {
+      const code = (e as { data?: { error?: string } }).data?.error;
+      if (code === 'missing_scope' || code === 'not_allowed_token_type') {
+        logger.warn({ err: code }, 'Slack アプリに files:write の権限がないため、審査レポート（PDF）を添付できません');
+        return 'no_permission';
+      }
+      logger.error({ err: e instanceof Error ? e.message : String(e) }, 'failed to attach report');
+      return 'failed';
     }
   }
 }
@@ -394,4 +452,10 @@ export function describeTarget(r: Pick<ResolvedContext, 'client' | 'product' | '
     `商材区分：${r.category ? esc(r.category.name) : '未指定'}${r.category && !isKnownCategory(r.category) ? '（判定保留あり）' : ''}`,
     `媒体：${r.media ? esc(r.media) : '未指定'}`,
   ].join('｜');
+}
+
+/** 例: yakuji-report_20261211-1355.pdf（日本時間。再審査は _v2 などを付ける） */
+export function reportFilename(d: Date, revisionNo: number): string {
+  const stamp = formatJst(d).replace(/[/:]/g, '').replace(' ', '-');
+  return `yakuji-report_${stamp}${revisionNo > 1 ? `_v${revisionNo}` : ''}.pdf`;
 }

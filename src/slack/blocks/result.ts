@@ -2,7 +2,7 @@ import type { KnownBlock } from '@slack/types';
 import type { ReviewOutput } from '../../review/reviewer.js';
 import type { ReviewFinding } from '../../review/schema.js';
 import { escapeMrkdwn as esc, truncate } from '../../util/text.js';
-import { DISCLAIMER, HANDLING_LABEL, ISSUE_TYPE_LABEL, LAYER_LABEL, RESOLUTION_LABEL, RISK_LABEL, VERDICT_LABEL } from './labels.js';
+import { DISCLAIMER, HANDLING_LABEL, ISSUE_TYPE_LABEL, LAYER_LABEL, RESOLUTION_LABEL, REWRITE_LABEL, RISK_LABEL, VERDICT_LABEL } from './labels.js';
 
 export interface SlackMessage {
   text: string;
@@ -105,6 +105,17 @@ export function buildResultMessages(out: ReviewOutput, meta: ResultMeta): SlackM
     });
   }
 
+  if (r.overall_rewrite?.trim()) {
+    head.push({
+      type: 'section',
+      block_id: BLOCK.section('rewrite'),
+      text: {
+        type: 'mrkdwn',
+        text: truncate(`*✍️ 全体リライト案*（守り寄り）\n${quoteLines(r.overall_rewrite)}`),
+      },
+    });
+  }
+
   if (r.missing_info.length > 0) {
     head.push({
       type: 'section',
@@ -191,8 +202,15 @@ function findingBlocks(f: ReviewFinding, seq: number, isRereview: boolean): Know
     },
   ];
 
+  const fixes = [
+    ...f.rewrites.map(
+      (w) =>
+        `• ${REWRITE_LABEL[w.style].emoji} ${REWRITE_LABEL[w.style].label}（対応後 ${RISK_LABEL[w.risk_after].label}）：${esc(w.text)}${w.note ? `\n　_※${esc(w.note)}_` : ''}`,
+    ),
+    ...f.suggestions.map((s) => `• ${esc(s)}`),
+  ];
   const actions = [
-    f.suggestions.length > 0 ? `*修正案*\n${f.suggestions.map((s) => `• ${esc(s)}`).join('\n')}` : null,
+    fixes.length > 0 ? `*修正案*\n${fixes.join('\n')}` : null,
     f.if_kept ? `*このまま使う場合*：${esc(f.if_kept)}` : null,
     f.handling === 'client_decision' && f.client_decision_point ? `*🤝 クライアントにご判断いただきたいこと*：${esc(f.client_decision_point)}` : null,
   ].filter((l): l is string => l !== null);
@@ -214,6 +232,14 @@ function findingBlocks(f: ReviewFinding, seq: number, isRereview: boolean): Know
   if (f.requires_human_review) meta.push(`👤 要確認：${f.human_reviewer_roles.map(esc).join('・') || '担当者'}`);
   if (meta.length > 0) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: truncate(meta.join('\n'), 2900) }] });
   return blocks;
+}
+
+function quoteLines(s: string): string {
+  return s
+    .trim()
+    .split('\n')
+    .map((l) => `> ${esc(l)}`)
+    .join('\n');
 }
 
 function truncateInline(s: string): string {

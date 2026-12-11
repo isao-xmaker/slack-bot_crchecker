@@ -20,7 +20,7 @@
   - high が1つでもあれば総合 high、商材区分不明は判定保留、一般知識だけの法的指摘は「裏付けなし」と明示
 - **ナレッジの4階層を混ぜない**（法令・ガイドライン／商品情報／クライアントルール／事例）。プロンプトでも `[law_guideline]` 等のタグで区別する。
 - **他クライアントの情報をプロンプトに入れない**（審査に使うのは、チャンネルまたは商品から決まった 1 クライアントの設定だけ）。
-- **AI の出力やユーザー入力を Slack に出すときは `escapeMrkdwn` を通す。** Block Kit の上限（50ブロック、3000文字）を守る。
+- **AI の出力やユーザー入力を Slack に出すときは `escapeMrkdwn` を通す。** Block Kit の上限（50ブロック、3000文字）を守る。審査レポート（`src/report/html.ts`）に入れるときは `escapeHtml` を通す。
 - AI は Claude API（`src/review/llm.ts`、既定モデルは `CLAUDE_MODEL`）。審査 1 件につき呼び出しは 1 回（`src/review/reviewer.ts`）。プロンプトキャッシュが効くよう、system と法令資料の前に依頼ごとに変わる情報を入れない（`docs/review-engine.md`）。審査素材は Files API にアップロードしない。
 - **プロンプトを変えたら `src/review/prompts.ts` の `PROMPT_VERSION` を更新**する（精度評価で版を比較するため）。
 - 構造化出力のスキーマ（`src/review/schema.ts`）は出力の形を一定にするため、任意項目は `.optional()` ではなく `.nullable()` にする（`tests/schema.test.ts` が検証）。

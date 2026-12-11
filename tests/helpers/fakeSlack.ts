@@ -1,4 +1,4 @@
-import type { IncomingMessage, SlackApi } from '../../src/slack/handler.js';
+import type { IncomingMessage, SlackApi, UploadFile } from '../../src/slack/handler.js';
 import type { SlackMessage } from '../../src/slack/blocks/result.js';
 import type { SlackFileMeta } from '../../src/slack/fileValidation.js';
 import type { ThreadMessage } from '../../src/slack/thread.js';
@@ -11,6 +11,9 @@ export class FakeSlack implements SlackApi {
   posts: { channel: string; threadTs: string | undefined; msg: SlackMessage }[] = [];
   updates: { ts: string; msg: SlackMessage }[] = [];
   ephemerals: string[] = [];
+  uploads: { channel: string; threadTs: string; file: UploadFile }[] = [];
+  /** uploadFile で投げるエラー（権限不足の再現など） */
+  uploadError: unknown = null;
   repliesCalls = 0;
   private clock = 1000;
 
@@ -41,6 +44,11 @@ export class FakeSlack implements SlackApi {
 
   async ephemeral(_channel: string, _user: string, text: string) {
     this.ephemerals.push(text);
+  }
+
+  async uploadFile(channel: string, threadTs: string, file: UploadFile) {
+    if (this.uploadError) throw this.uploadError;
+    this.uploads.push({ channel, threadTs, file });
   }
 
   /** 利用者の投稿をスレッドに記録し、ハンドラーに渡すイベントを返す */

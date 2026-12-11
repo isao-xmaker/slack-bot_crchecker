@@ -66,6 +66,18 @@ describe('buildResultMessages', () => {
     expect(detail).toContain('#3 リスク低｜📝 参考（任意）');
   });
 
+  it('守り・攻めの言い換え（対応後のリスク・条件つき）と全体リライト案を表示する', () => {
+    const msgs = buildResultMessages(output([reviewFinding({ suggestions: ['注釈を本文の近くに置く'] })]), meta);
+    const head = blocksToText(msgs[0]!.blocks);
+    expect(head).toContain('全体リライト案');
+    expect(head).toContain('> メラニンの生成を抑え、シミ・そばかすを防ぐ\n> ※個人の感想です');
+    const detail = blocksToText(msgs[1]!.blocks);
+    expect(detail).toContain('🛡 守り（対応後 リスク低）：メラニンの生成を抑え');
+    expect(detail).toContain('⚔️ 攻め（対応後 リスク低）：紫外線によるシミ・そばかすを防ぐ');
+    expect(detail).toContain('※医薬部外品の承認効能の範囲内であること');
+    expect(detail).toContain('• 注釈を本文の近くに置く');
+  });
+
   it('クライアント判断の指摘がなければ、そのまとめは出さない', () => {
     const msgs = buildResultMessages(output([reviewFinding()]), meta);
     expect(msgs[0]!.blocks.some((b) => b.block_id === BLOCK.section('client'))).toBe(false);

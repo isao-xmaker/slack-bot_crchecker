@@ -15,6 +15,12 @@ export const HANDLING_LABEL: Record<Handling, { emoji: string; label: string }> 
   reference: { emoji: '📝', label: '参考（任意）' },
 };
 
+/** 言い換え案の種類 */
+export const REWRITE_LABEL: Record<'safe' | 'bold', { emoji: string; label: string }> = {
+  safe: { emoji: '🛡', label: '守り' },
+  bold: { emoji: '⚔️', label: '攻め' },
+};
+
 export const ISSUE_TYPE_LABEL: Record<string, string> = {
   legal: '法令上の懸念',
   misleading: '誤認のおそれ',
